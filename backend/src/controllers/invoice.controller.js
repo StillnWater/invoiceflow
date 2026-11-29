@@ -4,6 +4,8 @@ import { Payment } from '../models/payment.model.js';
 import { LedgerEntry } from '../models/ledger.model.js';
 import { createDraftInvoice, calculateTotals } from '../services/invoice.service.js';
 import { postCharge, postPayment, postReversal, getInvoiceBalance } from '../services/ledger.service.js';
+import { generateInvoicePdf } from '../services/pdf.service.js';
+import { sendInvoiceEmail } from '../services/email.service.js';
 import { withLock } from '../utils/lock.js';
 
 export const createInvoice = async (req, res, next) => {
@@ -195,6 +197,9 @@ export const sendInvoice = async (req, res, next) => {
       amount: invoice.total,
       memo: `Charge for ${invoice.number}`,
     });
+
+    // Fire-and-forget email
+    sendInvoiceEmail(invoice, client, req.user).catch(() => {});
 
     res.json({
       message: 'Invoice sent successfully',
