@@ -1,0 +1,116 @@
+import { useEffect, useState, useCallback } from 'react';
+import api from '../../api/client';
+import { formatDate } from '../../utils/formatters';
+import { Toast } from '../../components/Modal';
+
+export function AdminUsersPage() {
+  const [users, setUsers] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [role, setRole] = useState('');
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+
+  const load = useCallback(() => {
+    const params = new URLSearchParams({ page, limit: 20 });
+    if (search) params.set('search', search);
+    if (role) params.set('role', role);
+    if (status) params.set('status', status);
+    api.get(`/admin/users?${params}`)
+      .then(res => {
+        setUsers(res.data.users);
+        setTotal(res.data.total);
+        setPages(res.data.pages || 1);
+      })
+      .catch(err => setError(err.response?.data?.message || 'Failed to load users'));
+  }, [page, search, role, status]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
+
+  const toggleStatus = async (user) => {
+    const next = user.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+    try {
+      await api.patch(`/admin/users/${user._id}/status`, { status: next });
+      showToast(next === 'SUSPENDED' ? `${user.name} suspended` : `${user.name} reactivated`);
+      load();
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Failed to update status');
+    }
+  };
+
+  return (
+    <div>
+      <h1>Users {total > 0 && <span className="muted" style={{ fontSize: '1rem' }}>({total})</span>}</h1>
+      {error && <div className="error-text">{error}</div>}
+
+      <div className="card" style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <div style={{ flex: 2, minWidth: 180 }}>
+          <label>Search</label>
+          <input value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="Name or email…" />
+        </div>
+        <div style={{ flex: 1, minWidth: 130 }}>
+          <label>Role</label>
+          <select value={role} onChange={e => { setPage(1); setRole(e.target.value); }}>
+            <option value="">All</option>
+            <option value="FREELANCER">Freelancer</option>
+            <option value="CLIENT">Client</option>
+            <option value="ADMIN">Admin</option>
+          </select>
+        </div>
+        <div style={{ flex: 1, minWidth: 130 }}>
+          <label>Status</label>
+          <select value={status} onChange={e => { setPage(1); setStatus(e.target.value); }}>
+            <option value="">All</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="card">
+        <table>
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Joined</th><th></th></tr></thead>
+          <tbody>
+            {users.map(u => (
+              <tr key={u._id}>
+                <td>{u.name}</td>
+                <td>{u.email}</td>
+                <td>{u.role}</td>
+                <td>
+                  <span className={`badge ${u.status === 'ACTIVE' ? 'PAID' : 'VOID'}`}
+                    style={u.status === 'ACTIVE' ? {} : {}}>{u.status}</span>
+                </td>
+                <td>{formatDate(u.createdAt)}</td>
+                <td style={{ textAlign: 'right' }}>
+                  {u.role !== 'ADMIN' && (
+                    <button
+                      className={u.status === 'ACTIVE' ? 'danger' : 'secondary'}
+                      style={{ padding: '0.2rem 0.6rem' }}
+                      onClick={() => toggleStatus(u)}>
+                      {u.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {pages > 1 && (
+        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
+          <button className="secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Prev</button>
+          <span className="muted">Page {page} of {pages}</span>
+          <button className="secondary" disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Next →</button>
+        </div>
+      )}
+
+      <Toast message={toast} />
+    </div>
+  );
+}

@@ -1,0 +1,159 @@
+import { useEffect, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import api from '../../api/client';
+import { Modal, Toast } from '../../components/Modal';
+
+const EMPTY_FORM = { name: '', email: '', company: '', address: '', phone: '', createLogin: false };
+
+export function ClientsPage() {
+  const [clients, setClients] = useState([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [modal, setModal] = useState(null); // null | {mode:'add'} | {mode:'edit', client}
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [tempPassword, setTempPassword] = useState(null);
+
+  const load = useCallback(() => {
+    api.get(`/clients?archived=${showArchived}`)
+      .then(res => setClients(res.data.clients))
+      .catch(err => setError(err.response?.data?.message || 'Failed to load clients'));
+  }, [showArchived]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3000);
+  };
+
+  const openAdd = () => { setForm(EMPTY_FORM); setError(''); setModal({ mode: 'add' }); };
+  const openEdit = (client) => {
+    setForm({
+      name: client.name, email: client.email, company: client.company || '',
+      address: client.address || '', phone: client.phone || '', createLogin: false,
+    });
+    setError('');
+    setModal({ mode: 'edit', client });
+  };
+
+  const set = (k) => (e) =>
+    setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    try {
+      if (modal.mode === 'add') {
+        const res = await api.post('/clients', form);
+        if (res.data.tempPassword) {
+          setTempPassword({ email: res.data.client.email, password: res.data.tempPassword });
+        }
+        showToast('Client created');
+      } else {
+        const { createLogin, ...update } = form;
+        await api.put(`/clients/${modal.client._id}`, update);
+        showToast('Client updated');
+      }
+      setModal(null);
+      load();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Save failed');
+    }
+  };
+
+  const toggleArchive = async (client) => {
+    await api.patch(`/clients/${client._id}/archive`, { archived: !client.archived });
+    showToast(client.archived ? 'Client unarchived' : 'Client archived');
+    load();
+  };
+
+  return (
+    <div>
+      <div className="topbar">
+        <h1>Clients</h1>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <label style={{ margin: 0 }}>
+            <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} style={{ width: 'auto' }} />
+            {' '}Show archived
+          </label>
+          <button onClick={openAdd}>Add client</button>
+        </div>
+      </div>
+
+      {clients.length === 0 ? (
+        <div className="empty">No clients yet. Click “Add client” to create one.</div>
+      ) : (
+        <div className="card">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Email</th><th>Company</th><th>Login</th><th></th></tr>
+            </thead>
+            <tbody>
+              {clients.map(c => (
+                <tr key={c._id}>
+                  <td>{c.name}</td>
+                  <td>{c.email}</td>
+                  <td>{c.company || '—'}</td>
+                  <td>{c.user ? '✓' : '—'}</td>
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <Link to={`/freelancer/clients/${c._id}/statement`}>Statement</Link>{' | '}
+                    <button className="secondary" style={{ padding: '0.2rem 0.6rem' }} onClick={() => openEdit(c)}>Edit</button>{' '}
+                    <button className="secondary" style={{ padding: '0.2rem 0.6rem' }} onClick={() => toggleArchive(c)}>
+                      {c.archived ? 'Unarchive' : 'Archive'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {modal && (
+        <Modal title={modal.mode === 'add' ? 'Add client' : 'Edit client'} onClose={() => setModal(null)}>
+          {error && <div className="error-text">{error}</div>}
+          <form onSubmit={handleSubmit}>
+            <label>Name *</label>
+            <input value={form.name} onChange={set('name')} required />
+            <label>Email *</label>
+            <input type="email" value={form.email} onChange={set('email')} required />
+            <div className="form-row">
+              <div>
+                <label>Company</label>
+                <input value={form.company} onChange={set('company')} />
+              </div>
+              <div>
+                <label>Phone</label>
+                <input value={form.phone} onChange={set('phone')} />
+              </div>
+            </div>
+            <label>Address</label>
+            <textarea rows={2} value={form.address} onChange={set('address')} />
+            {modal.mode === 'add' && (
+              <label style={{ marginTop: '1rem' }}>
+                <input type="checkbox" checked={form.createLogin} onChange={set('createLogin')} style={{ width: 'auto' }} />
+                {' '}Create client login (temp password shown once)
+              </label>
+            )}
+            <div style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem' }}>
+              <button type="submit">Save</button>
+              <button type="button" className="secondary" onClick={() => setModal(null)}>Cancel</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {tempPassword && (
+        <Modal title="Client login created" onClose={() => setTempPassword(null)}>
+          <p>A temporary password was generated for <strong>{tempPassword.email}</strong>:</p>
+          <p style={{ fontSize: '1.2rem', fontWeight: 700, margin: '0.75rem 0' }}>{tempPassword.password}</p>
+          <p className="muted">Show this to your client now — it will not be displayed again.</p>
+          <button onClick={() => setTempPassword(null)}>Done</button>
+        </Modal>
+      )}
+
+      <Toast message={toast} />
+    </div>
+  );
+}

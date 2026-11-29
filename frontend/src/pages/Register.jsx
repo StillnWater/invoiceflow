@@ -3,89 +3,57 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export function RegisterPage() {
-  const [formData, setFormData] = useState({
-    name: '',
-    email: '',
-    password: '',
-    role: 'FREELANCER',
-  });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'FREELANCER' });
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const { register } = useAuth();
   const navigate = useNavigate();
 
-  const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
-  };
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-
+    setBusy(true);
     try {
-      await register(formData.name, formData.email, formData.password, formData.role);
-      navigate('/login');
+      await register(form.name, form.email, form.password, form.role);
+      navigate('/login', { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed');
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div style={{ maxWidth: '400px', margin: '4rem auto', padding: '2rem' }}>
-      <h1>Register</h1>
-      {error && <div style={{ color: 'red' }}>{error}</div>}
-      <form onSubmit={handleSubmit}>
-        <div style={{ marginBottom: '1rem' }}>
-          <label>Name:</label>
-          <input
-            type="text"
-            name="name"
-            value={formData.name}
-            onChange={handleChange}
-            required
-            style={{ width: '100%', padding: '0.5rem' }}
-          />
-        </div>
-        <div style={{ marginBottom: '1rem' }}>
-          <label>Email:</label>
-          <input
-            type="email"
-            name="email"
-            value={formData.email}
-            onChange={handleChange}
-            required
-            style={{ width: '100%', padding: '0.5rem' }}
-          />
-        </div>
-        <div style={{ marginBottom: '1rem' }}>
-          <label>Password:</label>
-          <input
-            type="password"
-            name="password"
-            value={formData.password}
-            onChange={handleChange}
-            required
-            style={{ width: '100%', padding: '0.5rem' }}
-          />
-        </div>
-        <div style={{ marginBottom: '1rem' }}>
-          <label>Role:</label>
-          <select
-            name="role"
-            value={formData.role}
-            onChange={handleChange}
-            style={{ width: '100%', padding: '0.5rem' }}
-          >
+    <div className="auth-page">
+      <h1>InvoiceFlow</h1>
+      <div className="card">
+        <h2>Create account</h2>
+        {error && <div className="error-text">{error}</div>}
+        <form onSubmit={handleSubmit}>
+          <label htmlFor="name">Name</label>
+          <input id="name" value={form.name} onChange={set('name')} required />
+          <label htmlFor="email">Email</label>
+          <input id="email" type="email" value={form.email} onChange={set('email')} required />
+          <label htmlFor="password">Password</label>
+          <input id="password" type="password" value={form.password} onChange={set('password')}
+            minLength={6} required />
+          <label htmlFor="role">I am a</label>
+          <select id="role" value={form.role} onChange={set('role')}>
             <option value="FREELANCER">Freelancer</option>
             <option value="CLIENT">Client</option>
           </select>
-        </div>
-        <button type="submit" style={{ padding: '0.5rem 1rem' }}>
-          Register
-        </button>
-      </form>
-      <p style={{ marginTop: '1rem' }}>
-        Already have an account? <Link to="/login">Login</Link>
-      </p>
+          <div style={{ marginTop: '1rem' }}>
+            <button type="submit" disabled={busy} style={{ width: '100%' }}>
+              {busy ? 'Creating…' : 'Register'}
+            </button>
+          </div>
+        </form>
+        <p className="muted" style={{ marginTop: '1rem' }}>
+          Already registered? <Link to="/login">Log in</Link>
+        </p>
+      </div>
     </div>
   );
 }

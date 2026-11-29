@@ -1,33 +1,30 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
-export function RequireAuth({ children, requiredRole }) {
-  const { user, loading, isAuthenticated } = useAuth();
+export function RequireAuth({ children }) {
+  const { user, loading } = useAuth();
 
   if (loading) {
-    return <div>Loading...</div>;
+    return <div className="empty">Loading…</div>;
   }
 
-  if (!isAuthenticated) {
+  if (!user) {
     return <Navigate to="/login" replace />;
   }
 
-  if (requiredRole && user.role !== requiredRole) {
-    return <Navigate to="/unauthorized" replace />;
-  }
-
-  return children;
+  return children || <Outlet />;
 }
 
+// Role guard: renders children only if user's role is in `roles`, else home.
 export function RequireRole({ roles, children }) {
-  const { user, loading, isAuthenticated } = useAuth();
+  const { user, loading } = useAuth();
 
   if (loading) {
-    return <div>Loading...</div>;
+    return <div className="empty">Loading…</div>;
   }
 
-  if (!isAuthenticated || !roles.includes(user.role)) {
-    return <Navigate to="/unauthorized" replace />;
+  if (!user || !roles.includes(user.role)) {
+    return <Navigate to="/" replace />;
   }
 
   return children;
