@@ -20,6 +20,8 @@ export const createInvoice = async (req, res, next) => {
   }
 };
 
+const VALID_STATUSES = ['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'VOID'];
+
 export const getInvoices = async (req, res, next) => {
   try {
     const { status, client, page = 1, limit = 10 } = req.query;
@@ -38,8 +40,20 @@ export const getInvoices = async (req, res, next) => {
       // Admin sees all
     }
 
-    if (status) query.status = status;
-    if (client) query.client = client;
+    // Whitelist scalar filter values — rejects NoSQL operator objects
+    // (e.g. ?status[$ne]=DRAFT) instead of passing them to Mongoose.
+    if (status) {
+      if (typeof status !== 'string' || !VALID_STATUSES.includes(status)) {
+        return res.status(400).json({ message: 'Invalid status filter' });
+      }
+      query.status = status;
+    }
+    if (client) {
+      if (typeof client !== 'string' || !/^[a-f\d]{24}$/i.test(client)) {
+        return res.status(400).json({ message: 'Invalid client filter' });
+      }
+      query.client = client;
+    }
 
     const skip = (Number(page) - 1) * Number(limit);
     const [invoices, total] = await Promise.all([

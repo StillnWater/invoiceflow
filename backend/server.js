@@ -1,8 +1,11 @@
 import dotenv from 'dotenv';
-import mongoose from 'mongoose';
-import app from './src/app.js';
 
+// Load .env BEFORE importing anything that reads env at module scope
+// (ESM imports are hoisted, so a dynamic import is required here).
 dotenv.config();
+
+const { default: mongoose } = await import('mongoose');
+const { default: app } = await import('./src/app.js');
 
 const PORT = process.env.PORT || 3000;
 

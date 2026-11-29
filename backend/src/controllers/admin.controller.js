@@ -39,12 +39,27 @@ export const adminListUsers = async (req, res, next) => {
     const { search, role, status, page = 1, limit = 20 } = req.query;
     const query = {};
 
-    if (role) query.role = role;
-    if (status) query.status = status;
+    // Whitelist scalar filter values (NoSQL operator objects rejected)
+    if (role) {
+      if (typeof role !== 'string' || !['FREELANCER', 'CLIENT', 'ADMIN'].includes(role)) {
+        return res.status(400).json({ message: 'Invalid role filter' });
+      }
+      query.role = role;
+    }
+    if (status) {
+      if (typeof status !== 'string' || !['ACTIVE', 'SUSPENDED'].includes(status)) {
+        return res.status(400).json({ message: 'Invalid status filter' });
+      }
+      query.status = status;
+    }
     if (search) {
+      if (typeof search !== 'string') {
+        return res.status(400).json({ message: 'Invalid search' });
+      }
+      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
+        { name: { $regex: escaped, $options: 'i' } },
+        { email: { $regex: escaped, $options: 'i' } },
       ];
     }
 
@@ -97,7 +112,12 @@ export const adminListInvoices = async (req, res, next) => {
   try {
     const { status, page = 1, limit = 20 } = req.query;
     const query = {};
-    if (status) query.status = status;
+    if (status) {
+      if (typeof status !== 'string' || !['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'VOID'].includes(status)) {
+        return res.status(400).json({ message: 'Invalid status filter' });
+      }
+      query.status = status;
+    }
 
     const skip = (Number(page) - 1) * Number(limit);
     const [invoices, total] = await Promise.all([

@@ -14,8 +14,14 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      // Token expired, redirect to login
+    const status = error.response?.status;
+    const url = error.config?.url || '';
+    const onPublicPage = ['/login', '/register'].includes(window.location.pathname);
+
+    // Redirect to login only for expired sessions on protected pages.
+    // Never redirect for /auth/me probes or when already on a public page —
+    // that caused an infinite reload loop that exhausted the rate limit.
+    if (status === 401 && !onPublicPage && !url.includes('/auth/me')) {
       window.location.href = '/login';
     }
     return Promise.reject(error);
