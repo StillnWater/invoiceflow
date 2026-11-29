@@ -1,0 +1,17 @@
+{
+  "name": "invoiceflow",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "install:all": "cd backend && npm install && cd ../frontend && npm install",
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "dev": "concurrently npm run dev:backend npm run dev:frontend",
+    "test": "cd backend && npm test",
+    "seed": "cd backend && npm run seed",
+    "seed:reset": "cd backend && npm run seed:reset"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}
