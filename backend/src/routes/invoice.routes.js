@@ -33,7 +33,7 @@ router.get('/:id/pdf', getInvoicePdf);
 
 // Payments - on invoice
 router.post('/:id/payments', requireRole('FREELANCER'), recordPayment);
-router.get('/:id/payments', requireRole('FREELANCER'), getPayments);
+router.get('/:id/payments', getPayments);
 
 // Payment reversal - standalone
 router.post('/payments/:id/reverse', requireRole('FREELANCER'), reversePayment);

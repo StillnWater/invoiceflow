@@ -20,6 +20,7 @@ const { default: jwt } = await import('jsonwebtoken');
 
 describe('Ledger & Payments (Phase 4)', () => {
   let freelancerToken;
+  let clientToken;
   let freelancerId;
   let clientId;
   let invoiceId;
@@ -44,8 +45,21 @@ describe('Ledger & Payments (Phase 4)', () => {
       process.env.JWT_SECRET
     );
 
+    const clientUser = new User({
+      name: 'Test Client User',
+      email: 'client-user@test.com',
+      passwordHash,
+      role: 'CLIENT',
+    });
+    await clientUser.save();
+    clientToken = jwt.sign(
+      { userId: clientUser._id, role: 'CLIENT', tokenVersion: 0 },
+      process.env.JWT_SECRET
+    );
+
     const client = new Client({
       freelancer: freelancerId,
+      user: clientUser._id,
       name: 'Test Client',
       email: 'client@test.com',
     });
@@ -176,6 +190,18 @@ describe('Ledger & Payments (Phase 4)', () => {
         .expect(200);
 
       assert.strictEqual(res.body.message, 'Payment already recorded');
+    });
+  });
+
+  describe('GET /api/invoices/:id/payments', () => {
+    it('should allow the linked client to view their invoice payment history', async () => {
+      const res = await request(app)
+        .get(`/api/invoices/${invoiceId}/payments`)
+        .set('Cookie', `token=${clientToken}`)
+        .expect(200);
+
+      assert.strictEqual(res.body.payments.length, 2);
+      assert.ok(res.body.payments.every(payment => payment.status === 'COMPLETED'));
     });
   });
 

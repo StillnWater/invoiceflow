@@ -131,12 +131,26 @@ export const recordPayment = async (req, res, next) => {
 
 export const getPayments = async (req, res, next) => {
   try {
-    const invoice = await Invoice.findOne({
-      _id: req.params.id,
-      freelancer: req.user._id,
-    }).orFail();
+    const invoice = await Invoice.findById(req.params.id);
 
-    const payments = await Payment.find({ invoice: invoice._id });
+    if (!invoice) {
+      return res.status(404).json({ message: 'Invoice not found' });
+    }
+
+    if (req.user.role === 'FREELANCER') {
+      if (invoice.freelancer.toString() !== req.user._id.toString()) {
+        return res.status(403).json({ message: 'Access denied' });
+      }
+    } else if (req.user.role === 'CLIENT') {
+      const clientRecord = await Client.findOne({ _id: invoice.client, user: req.user._id });
+      if (!clientRecord || invoice.status === 'DRAFT') {
+        return res.status(403).json({ message: 'Access denied' });
+      }
+    } else if (req.user.role !== 'ADMIN') {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
+    const payments = await Payment.find({ invoice: invoice._id }).sort({ paidOn: -1 });
     res.json({ payments });
   } catch (error) {
     next(error);
