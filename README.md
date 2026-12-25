@@ -144,7 +144,7 @@ Replaying the same `idempotencyKey` returns the original payment with `200` and 
 ### Client portal
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/invoices` | own invoices, `SENT`+ only (drafts hidden) |
+| GET | `/invoices` | own invoices, drafts hidden. Use `?page=1&limit=100&includePayments=true` for completed payments on that page only |
 | GET | `/invoices/:id` | own invoice detail (draft → `403`) |
 | GET | `/invoices/:id/pdf` | own PDF |
 

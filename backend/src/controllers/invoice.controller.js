@@ -26,6 +26,7 @@ const VALID_STATUSES = ['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'VOID'];
 export const getInvoices = async (req, res, next) => {
   try {
     const { status, client } = req.query;
+    const includePayments = req.user.role === 'CLIENT' && req.query.includePayments === 'true';
     const { page, limit } = parsePagination(req.query, 10);
     const query = {};
 
@@ -34,7 +35,7 @@ export const getInvoices = async (req, res, next) => {
     } else if (req.user.role === 'CLIENT') {
       const clientRecords = await Client.find({ user: req.user._id }).select('_id freelancer');
       if (clientRecords.length === 0) {
-        return res.json({ invoices: [], total: 0, pages: 0 });
+        return res.json({ invoices: [], total: 0, pages: 0, ...(includePayments && { payments: [] }) });
       }
       query.$or = clientRecords.map(record => ({ client: record._id, freelancer: record.freelancer }));
       query.status = { $ne: 'DRAFT' };
@@ -63,7 +64,7 @@ export const getInvoices = async (req, res, next) => {
     const [invoices, total] = await Promise.all([
       Invoice.find(query)
         .populate('client', 'name email company')
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(Number(limit)),
       Invoice.countDocuments(query),
@@ -76,12 +77,21 @@ export const getInvoices = async (req, res, next) => {
       return { ...obj, isOverdue };
     });
 
-    res.json({
+    const result = {
       invoices: formattedInvoices,
       total,
       page: Number(page),
       pages: Math.ceil(total / Number(limit)),
-    });
+    };
+    if (includePayments) {
+      // Batch only the invoices authorized above. One request per invoice can
+      // exhaust the rate limit before a client finishes loading one page.
+      result.payments = await Payment.find({
+        invoice: { $in: invoices.map(inv => inv._id) },
+        status: 'COMPLETED',
+      }).select('invoice amount method paidOn status').lean();
+    }
+    res.json(result);
   } catch (error) {
     next(error);
   }
