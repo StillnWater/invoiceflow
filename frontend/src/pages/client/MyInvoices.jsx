@@ -5,26 +5,35 @@ import { formatMoney, formatDate } from '../../utils/formatters';
 import { StatusBadge } from '../../components/Modal';
 
 export function MyInvoicesPage() {
-  const [invoices, setInvoices] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(0);
+  const [invoices, setInvoices] = useState(null);
   const [error, setError] = useState('');
-  const [outstanding, setOutstanding] = useState(0);
 
   useEffect(() => {
-    api.get('/invoices?limit=100')
-      .then(res => {
-        setInvoices(res.data.invoices);
-        // Outstanding = balance of SENT / PARTIALLY_PAID invoices (balance not in list API;
-        // for the client view we show totals of unpaid statuses as an approximation)
+    const controller = new AbortController();
+    setError('');
+    setInvoices(null);
+    api.get('/invoices', { params: { page, limit: 100 }, signal: controller.signal })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        setInvoices(data.invoices);
+        setPages(data.pages);
       })
-      .catch(err => setError(err.response?.data?.message || 'Failed to load invoices'));
-  }, []);
+      .catch(err => {
+        if (!controller.signal.aborted) setError(err.response?.data?.message || 'Failed to load invoices');
+      });
+    return () => controller.abort();
+  }, [page]);
 
   return (
     <div>
       <h1>My invoices</h1>
-      {error && <div className="error-text">{error}</div>}
-
-      {invoices.length === 0 ? (
+      {error ? (
+        <div className="error-text" role="alert">{error}</div>
+      ) : !invoices ? (
+        <div className="muted">Loading invoices…</div>
+      ) : invoices.length === 0 ? (
         <div className="empty">No invoices yet.</div>
       ) : (
         <div className="card">
@@ -48,6 +57,13 @@ export function MyInvoicesPage() {
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {pages > 1 && (
+        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', marginTop: '1rem' }}>
+          <button className="secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Prev</button>
+          <span className="muted">Page {page} of {pages}</span>
+          <button className="secondary" disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Next →</button>
         </div>
       )}
     </div>

@@ -12,6 +12,7 @@ const { default: app } = await import('../src/app.js');
 const { User } = await import('../src/models/user.model.js');
 const { Client } = await import('../src/models/client.model.js');
 const { Invoice } = await import('../src/models/invoice.model.js');
+const { Payment } = await import('../src/models/payment.model.js');
 const { default: jwt } = await import('jsonwebtoken');
 
 describe('Invoice list authorization', () => {
@@ -77,5 +78,36 @@ describe('Invoice list authorization', () => {
   it('rejects invalid scalar filters', async () => {
     await request(app).get('/api/invoices').query({ status: 'INVALID' }).set('Cookie', 'token=' + clientToken).expect(400);
     await request(app).get('/api/invoices').query({ client: 'invalid' }).set('Cookie', 'token=' + clientToken).expect(400);
+  });
+
+  it('includes only completed payments on each visible client page, even for tied dates', async () => {
+    const createdAt = new Date('2026-01-01');
+    const invoices = await Invoice.insertMany(Array.from({ length: 100 }, (_, i) => ({
+      freelancer: ownSent.freelancer, client: ownClient._id, number: `PAGE-${i}`,
+      status: 'PAID', dueDate: new Date('2027-01-15'), createdAt, subtotal: 10000, total: 10000,
+    })));
+    const payment = invoice => ({
+      invoice: invoice._id, recordedBy: invoice.freelancer, amount: 10000, method: 'UPI',
+    });
+    const visible = [ownSent, ...invoices];
+    const hidden = await Invoice.find({ number: { $in: ['INV-A2', 'INV-B1'] } });
+    await Payment.insertMany([
+      ...visible.map(payment), ...hidden.map(payment), { ...payment(ownSent), status: 'REVERSED' },
+    ]);
+
+    assert.equal((await list(clientToken)).payments, undefined);
+    assert.equal((await list(freelancerToken, { includePayments: true })).payments, undefined);
+    const first = await list(clientToken, { includePayments: true, page: 1, limit: 100 });
+    const last = await list(clientToken, { includePayments: true, page: 2, limit: 100 });
+    assert.equal(first.pages, 2);
+    assert.equal(first.payments.length, 100);
+    assert.equal(last.payments.length, 1);
+    for (const page of [first, last]) {
+      assert.deepEqual(page.payments.map(p => p.invoice).sort(), page.invoices.map(i => i._id).sort());
+      assert.ok(page.payments.every(p => p.status === 'COMPLETED' && !('recordedBy' in p)));
+    }
+    const payments = [...first.payments, ...last.payments];
+    assert.deepEqual(payments.map(p => p.invoice).sort(), visible.map(i => i.id).sort());
+    assert.equal(payments.reduce((total, p) => total + p.amount, 0), 1010000);
   });
 });
