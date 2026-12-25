@@ -3,126 +3,76 @@ import { Payment } from '../models/payment.model.js';
 import { LedgerEntry } from '../models/ledger.model.js';
 import { Client } from '../models/client.model.js';
 import { withLock } from '../utils/lock.js';
-import { getInvoiceBalance } from '../services/ledger.service.js';
+import { getInvoiceBalance, postPayment, postReversal } from '../services/ledger.service.js';
 
 export const recordPayment = async (req, res, next) => {
   try {
     const { amount, method, reference, idempotencyKey, paidOn } = req.body;
     const invoiceId = req.invoiceId || req.params.id;
-
-    if (!amount || amount <= 0) {
-      return res.status(400).json({ message: 'Valid amount is required' });
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      return res.status(400).json({ message: 'Payment amount must be a positive integer in paise' });
+    }
+    if (!['CASH', 'BANK_TRANSFER', 'UPI', 'CARD', 'OTHER'].includes(method)) {
+      return res.status(400).json({ message: 'Valid payment method is required' });
+    }
+    if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128) {
+      return res.status(400).json({ message: 'Valid idempotency key is required' });
+    }
+    if (paidOn !== undefined && (typeof paidOn !== 'string' || !Number.isFinite(new Date(paidOn).getTime()))) {
+      return res.status(400).json({ message: 'Invalid payment date' });
     }
 
-    if (!method) {
-      return res.status(400).json({ message: 'Payment method is required' });
-    }
+    await withLock('invoice-' + String(invoiceId).toLowerCase(), async () => {
+      const invoice = await Invoice.findOne({ _id: invoiceId, freelancer: req.user._id });
+      if (!invoice) return res.status(404).json({ message: 'Invoice not found' });
 
-    if (!idempotencyKey) {
-      return res.status(400).json({ message: 'Idempotency key is required' });
-    }
-
-    const invoice = await Invoice.findOne({
-      _id: invoiceId,
-      freelancer: req.user._id,
-    });
-
-    if (!invoice) {
-      return res.status(404).json({ message: 'Invoice not found' });
-    }
-
-    // Idempotency check first: a retry of an already-processed payment must
-    // return the original result even if the invoice is now PAID.
-    const existingPayment = await Payment.findOne({ idempotencyKey });
-    if (existingPayment) {
-      return res.status(200).json({
-        message: 'Payment already recorded',
-        payment: existingPayment,
-      });
-    }
-
-    if (!['SENT', 'PARTIALLY_PAID'].includes(invoice.status)) {
-      return res.status(400).json({ message: `Cannot record payment on ${invoice.status} invoice` });
-    }
-
-    // Get client for the payment entry
-    const client = await Client.findById(invoice.client);
-    if (!client) {
-      return res.status(404).json({ message: 'Client not found' });
-    }
-
-    // Use lock to handle concurrent payments
-    let result;
-    await withLock(`invoice-${invoiceId}`, async () => {
-      // Calculate remaining balance from ledger
-      const ledgerEntries = await LedgerEntry.find({
-        invoice: invoice._id,
-        type: 'CHARGE',
-        $or: [{ reverses: null }, { reverses: { $exists: false } }]
-      });
-
-      const chargeTotal = ledgerEntries.reduce((sum, e) => sum + e.amount, 0);
-
-      const paymentCredits = await LedgerEntry.find({
-        invoice: invoice._id,
-        type: 'PAYMENT',
-        direction: 'CREDIT',
-        $or: [{ reverses: null }, { reverses: { $exists: false } }]
-      });
-
-      const paymentTotal = paymentCredits.reduce((sum, e) => sum + e.amount, 0);
-      const remainingBalance = chargeTotal - paymentTotal;
-
-      if (amount > remainingBalance) {
-        result = { error: 'OVERPAYMENT', message: 'Payment amount exceeds remaining balance' };
-        return;
+      // Idempotency is only meaningful inside the authorized invoice and account.
+      const existing = await Payment.findOne({ idempotencyKey });
+      if (existing) {
+        if (!existing.invoice.equals(invoice._id) || !existing.recordedBy.equals(req.user._id)) {
+          return res.status(409).json({ message: 'Idempotency key already in use' });
+        }
+        return res.json({ message: 'Payment already recorded', payment: existing });
+      }
+      if (!['SENT', 'PARTIALLY_PAID'].includes(invoice.status)) {
+        return res.status(400).json({ message: 'Cannot record payment on ' + invoice.status + ' invoice' });
       }
 
-      // Create payment
-      const payment = new Payment({
-        invoice: invoice._id,
-        recordedBy: req.user._id,
-        amount,
-        method,
-        reference,
-        paidOn: paidOn || new Date(),
-        idempotencyKey,
-      });
-      await payment.save();
+      const client = await Client.findOne({ _id: invoice.client, freelancer: req.user._id });
+      if (!client) return res.status(404).json({ message: 'Client not found' });
 
-      // Create ledger entry for payment
-      await LedgerEntry.create({
+      const remainingBalance = await getInvoiceBalance(invoice._id);
+      if (amount > remainingBalance) {
+        return res.status(400).json({ message: 'Payment amount exceeds remaining balance' });
+      }
+
+      let payment;
+      try {
+        payment = await Payment.create({
+          invoice: invoice._id,
+          recordedBy: req.user._id,
+          amount, method, reference, paidOn: paidOn || new Date(), idempotencyKey,
+        });
+      } catch (error) {
+        if (error.code === 11000) {
+          const retry = await Payment.findOne({ idempotencyKey, invoice: invoice._id, recordedBy: req.user._id });
+          if (retry) return res.json({ message: 'Payment already recorded', payment: retry });
+          return res.status(409).json({ message: 'Idempotency key already in use' });
+        }
+        throw error;
+      }
+      await postPayment({
         freelancer: req.user._id,
         client: client._id,
         invoice: invoice._id,
         payment: payment._id,
-        type: 'PAYMENT',
         amount,
-        direction: 'CREDIT',
-        memo: `Payment of ${amount} paise via ${method}`,
+        memo: 'Payment of ' + amount + ' paise via ' + method,
       });
-
-      // Update invoice status
-      const newBalance = remainingBalance - amount;
-      if (newBalance === 0) {
-        invoice.status = 'PAID';
-      } else {
-        invoice.status = 'PARTIALLY_PAID';
-      }
+      const balance = await getInvoiceBalance(invoice._id);
+      invoice.status = balance === 0 ? 'PAID' : 'PARTIALLY_PAID';
       await invoice.save();
-
-      result = { payment, newBalance, status: invoice.status };
-    });
-
-    if (result?.error === 'OVERPAYMENT') {
-      return res.status(400).json({ message: result.message });
-    }
-
-    res.json({
-      message: 'Payment recorded successfully',
-      payment: result.payment,
-      remainingBalance: result.newBalance,
-      invoiceStatus: result.status,
+      return res.json({ message: 'Payment recorded successfully', payment, remainingBalance: balance, invoiceStatus: invoice.status });
     });
   } catch (error) {
     next(error);
@@ -142,7 +92,7 @@ export const getPayments = async (req, res, next) => {
         return res.status(403).json({ message: 'Access denied' });
       }
     } else if (req.user.role === 'CLIENT') {
-      const clientRecord = await Client.findOne({ _id: invoice.client, user: req.user._id });
+      const clientRecord = await Client.findOne({ _id: invoice.client, user: req.user._id, freelancer: invoice.freelancer });
       if (!clientRecord || invoice.status === 'DRAFT') {
         return res.status(403).json({ message: 'Access denied' });
       }
@@ -159,35 +109,34 @@ export const getPayments = async (req, res, next) => {
 
 export const reversePayment = async (req, res, next) => {
   try {
-    const payment = await Payment.findOne({
-      _id: req.params.id,
-      recordedBy: req.user._id,
-      status: 'COMPLETED',
+    const candidate = await Payment.findOne({ _id: req.params.id, recordedBy: req.user._id });
+    if (!candidate) return res.status(404).json({ message: 'Payment not found' });
+
+    await withLock('invoice-' + candidate.invoice.toString(), async () => {
+      const payment = await Payment.findOne({ _id: candidate._id, recordedBy: req.user._id, status: 'COMPLETED' });
+      if (!payment) return res.status(404).json({ message: 'Payment not found' });
+      const invoice = await Invoice.findOne({ _id: payment.invoice, freelancer: req.user._id });
+      if (!invoice) return res.status(404).json({ message: 'Invoice not found' });
+
+      const entry = await LedgerEntry.findOne({ invoice: invoice._id, payment: payment._id, type: 'PAYMENT' });
+      if (!entry) return res.status(409).json({ message: 'Payment has no ledger entry' });
+      await postReversal({
+        reverses: entry._id,
+        freelancer: req.user._id,
+        client: invoice.client,
+        invoice: invoice._id,
+        payment: payment._id,
+        amount: payment.amount,
+        memo: 'Payment reversal for ' + invoice.number,
+      });
+      payment.status = 'REVERSED';
+      await payment.save();
+
+      const balance = await getInvoiceBalance(invoice._id);
+      invoice.status = balance === 0 ? 'PAID' : balance >= invoice.total ? 'SENT' : 'PARTIALLY_PAID';
+      await invoice.save();
+      res.json({ message: 'Payment reversed successfully', payment, remainingBalance: balance, invoiceStatus: invoice.status });
     });
-
-    if (!payment) {
-      return res.status(404).json({ message: 'Payment not found' });
-    }
-
-    const invoice = await Invoice.findById(payment.invoice);
-    if (!invoice) {
-      return res.status(404).json({ message: 'Invoice not found' });
-    }
-
-    // Mark payment as reversed
-    payment.status = 'REVERSED';
-    await payment.save();
-
-    // Update invoice status
-    const balance = getInvoiceBalance(invoice._id);
-    if (balance > 0) {
-      invoice.status = 'PARTIALLY_PAID';
-    } else {
-      invoice.status = 'PAID';
-    }
-    await invoice.save();
-
-    res.json({ message: 'Payment reversed successfully', payment });
   } catch (error) {
     next(error);
   }

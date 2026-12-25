@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Client } from '../models/client.model.js';
 import { User } from '../models/user.model.js';
 import { registerUser } from '../services/auth.service.js';
@@ -30,7 +31,7 @@ export const createClient = async (req, res, next) => {
         clientUserId = user._id;
       } else {
         // Create new client user
-        tempPassword = Math.random().toString(36).slice(-10);
+        tempPassword = randomBytes(12).toString('base64url');
         user = await registerUser({
           name,
           email,

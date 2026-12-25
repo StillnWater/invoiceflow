@@ -2,6 +2,7 @@ import { User } from '../models/user.model.js';
 import { Invoice } from '../models/invoice.model.js';
 import { Payment } from '../models/payment.model.js';
 import { LedgerEntry } from '../models/ledger.model.js';
+import { parsePagination } from '../utils/validation.js';
 
 export const adminOverview = async (req, res, next) => {
   try {
@@ -26,8 +27,8 @@ export const adminOverview = async (req, res, next) => {
     res.json({
       usersByRole,
       invoicesByStatus,
-      totalInvoiced: chargeTotal - revDebit,
-      totalCollected: payTotal - revCredit,
+      totalInvoiced: chargeTotal - revCredit,
+      totalCollected: payTotal - revDebit,
     });
   } catch (error) {
     next(error);
@@ -36,7 +37,8 @@ export const adminOverview = async (req, res, next) => {
 
 export const adminListUsers = async (req, res, next) => {
   try {
-    const { search, role, status, page = 1, limit = 20 } = req.query;
+    const { search, role, status } = req.query;
+    const { page, limit } = parsePagination(req.query);
     const query = {};
 
     // Whitelist scalar filter values (NoSQL operator objects rejected)
@@ -110,7 +112,8 @@ export const adminSetUserStatus = async (req, res, next) => {
 
 export const adminListInvoices = async (req, res, next) => {
   try {
-    const { status, page = 1, limit = 20 } = req.query;
+    const { status } = req.query;
+    const { page, limit } = parsePagination(req.query);
     const query = {};
     if (status) {
       if (typeof status !== 'string' || !['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'VOID'].includes(status)) {

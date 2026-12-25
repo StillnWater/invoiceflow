@@ -5,7 +5,7 @@ Thanks for helping improve InvoiceFlow. Bug reports, tests and focused improveme
 ## Local development
 
 1. Fork the repository, clone your fork and create a branch off the default branch.
-2. Install Node.js 18+ and run MongoDB locally.
+2. Install Node.js 22.12+ and run MongoDB locally.
 3. Follow the [README setup instructions](README.md#c-how-to-run) to install dependencies and configure development environment variables.
 4. Use a local development database and synthetic data only. Never commit credentials, personal information, real invoices or payment data. Do not use the demo credentials in a public deployment.
 

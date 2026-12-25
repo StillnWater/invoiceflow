@@ -32,8 +32,8 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
     .filter(e => e.type === 'REVERSAL' && e.direction === 'CREDIT')
     .reduce((sum, e) => sum + e.amount, 0);
 
-  totalInvoiced = chargeTotal - reversalDebit;
-  totalCollected = paymentTotal - reversalCredit;
+  totalInvoiced = chargeTotal - reversalCredit;
+  totalCollected = paymentTotal - reversalDebit;
 
   // Overdue from invoices (only SENT/PARTIALLY_PAID with dueDate < now)
   const overdueInvoices = await Invoice.find({
@@ -67,9 +67,9 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
     let collected = 0;
     for (const e of monthEntries) {
       if (e.type === 'CHARGE' && !e.reverses) invoiced += e.amount;
-      else if (e.type === 'REVERSAL' && e.direction === 'DEBIT') invoiced -= e.amount;
+      else if (e.type === 'REVERSAL' && e.direction === 'CREDIT') invoiced -= e.amount;
       else if (e.type === 'PAYMENT' && e.direction === 'CREDIT' && !e.reverses) collected += e.amount;
-      else if (e.type === 'REVERSAL' && e.direction === 'CREDIT') collected -= e.amount;
+      else if (e.type === 'REVERSAL' && e.direction === 'DEBIT') collected -= e.amount;
     }
     monthlyRevenue.push({ month: monthKey, invoiced, collected });
   }
@@ -90,9 +90,9 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
     }
     const c = clientAgg.get(key);
     if (e.type === 'CHARGE' && !e.reverses) { c.invoiced += e.amount; c.outstanding += e.amount; }
-    else if (e.type === 'REVERSAL' && e.direction === 'DEBIT') { c.invoiced -= e.amount; c.outstanding -= e.amount; }
+    else if (e.type === 'REVERSAL' && e.direction === 'CREDIT') { c.invoiced -= e.amount; c.outstanding -= e.amount; }
     else if (e.type === 'PAYMENT' && e.direction === 'CREDIT' && !e.reverses) { c.outstanding -= e.amount; }
-    else if (e.type === 'REVERSAL' && e.direction === 'CREDIT') { c.outstanding += e.amount; }
+    else if (e.type === 'REVERSAL' && e.direction === 'DEBIT') { c.outstanding += e.amount; }
   }
 
   const topClientEntries = [...clientAgg.values()]
@@ -108,7 +108,6 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
 
   // Overdue invoices detail
   const overdueDetail = overdueInvoices.map(inv => {
-    const balance = getInvoiceBalanceForAnalytics(inv._id); // simplified - actual needs to query per invoice
     const daysOverdue = Math.floor((now - new Date(inv.dueDate)) / (1000 * 60 * 60 * 24));
     return {
       invoiceId: inv._id,
@@ -122,15 +121,8 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
 
   // Fill balance for overdue invoices
   for (const od of overdueDetail) {
-    const entries = ledgerEntries.filter(e => e.invoice.toString() === od.invoiceId.toString());
-    let bal = 0;
-    for (const e of entries) {
-      if (e.type === 'CHARGE' && !e.reverses) bal += e.amount;
-      else if (e.type === 'REVERSAL' && e.direction === 'DEBIT') bal -= e.amount;
-      else if (e.type === 'PAYMENT' && e.direction === 'CREDIT' && !e.reverses) bal -= e.amount;
-      else if (e.type === 'REVERSAL' && e.direction === 'CREDIT') bal += e.amount;
-    }
-    od.balance = bal;
+    const entries = ledgerEntries.filter(e => e.invoice?.toString() === od.invoiceId.toString());
+    od.balance = entries.reduce((balance, e) => balance + (e.direction === 'DEBIT' ? e.amount : -e.amount), 0);
   }
 
   return {
@@ -151,11 +143,5 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
 
 async function getInvoiceBalanceForAnalytics(invoiceId) {
   const entries = await LedgerEntry.find({ invoice: invoiceId });
-  return entries.reduce((bal, e) => {
-    if (e.type === 'CHARGE' && !e.reverses) return bal + e.amount;
-    if (e.type === 'REVERSAL' && e.direction === 'DEBIT') return bal - e.amount;
-    if (e.type === 'PAYMENT' && e.direction === 'CREDIT' && !e.reverses) return bal - e.amount;
-    if (e.type === 'REVERSAL' && e.direction === 'CREDIT') return bal + e.amount;
-    return bal;
-  }, 0);
+  return entries.reduce((balance, e) => balance + (e.direction === 'DEBIT' ? e.amount : -e.amount), 0);
 }

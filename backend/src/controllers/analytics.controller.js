@@ -1,8 +1,9 @@
 import { getAnalyticsSummary } from '../services/analytics.service.js';
+import { parsePositiveInteger } from '../utils/validation.js';
 
 export const getAnalytics = async (req, res, next) => {
   try {
-    const months = req.query.months ? Number(req.query.months) : 6;
+    const months = parsePositiveInteger(req.query.months ?? 6, 'months', 36);
     const data = await getAnalyticsSummary(req.user._id, { months });
     res.json(data);
   } catch (error) {

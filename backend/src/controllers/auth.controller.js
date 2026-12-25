@@ -89,20 +89,24 @@ export const logoutAll = async (req, res) => {
   res.json({ message: 'All sessions revoked' });
 };
 
-export const changePassword = async (req, res) => {
-  const { currentPassword, newPassword } = req.body;
-
-  if (!currentPassword || !newPassword) {
-    return res.status(400).json({ message: 'Current and new password required' });
+export const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body;
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' ||
+        newPassword.length < 8 || Buffer.byteLength(newPassword, 'utf8') > 72) {
+      return res.status(400).json({ message: 'Current password and a new password of 8–72 bytes are required' });
+    }
+    // The auth middleware deliberately removes the hash from req.user.
+    const user = await User.findById(req.user._id).select('+passwordHash');
+    if (!user || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      return res.status(400).json({ message: 'Current password is incorrect' });
+    }
+    user.passwordHash = await bcrypt.hash(newPassword, 10);
+    user.tokenVersion += 1;
+    await user.save();
+    res.clearCookie('token', { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' });
+    res.json({ message: 'Password changed successfully; sign in again' });
+  } catch (error) {
+    next(error);
   }
-
-  const isMatch = await bcrypt.compare(currentPassword, req.user.passwordHash);
-  if (!isMatch) {
-    return res.status(400).json({ message: 'Current password is incorrect' });
-  }
-
-  req.user.passwordHash = await bcrypt.hash(newPassword, 10);
-  await req.user.save();
-
-  res.json({ message: 'Password changed successfully' });
 };

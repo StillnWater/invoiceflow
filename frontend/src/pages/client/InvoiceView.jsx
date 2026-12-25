@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../../api/client';
 import { formatMoney, formatDate } from '../../utils/formatters';
+import { ledgerBalance } from '../../utils/ledger';
 import { StatusBadge, Toast } from '../../components/Modal';
 
 export function InvoiceViewPage() {
@@ -35,8 +36,7 @@ export function InvoiceViewPage() {
   if (!data) return <div className="empty">Loading…</div>;
 
   const { invoice, payments, ledgerEntries } = data;
-  const chargeTotal = ledgerEntries.filter(e => e.type === 'CHARGE' && !e.reverses).reduce((s, e) => s + e.amount, 0);
-  const paid = ledgerEntries.filter(e => e.type === 'PAYMENT' && e.direction === 'CREDIT' && !e.reverses).reduce((s, e) => s + e.amount, 0);
+  const balance = ledgerBalance(ledgerEntries);
 
   return (
     <div>
@@ -61,7 +61,7 @@ export function InvoiceViewPage() {
           <div style={{ textAlign: 'right' }}>
             <div className="muted" style={{ fontSize: '0.8rem' }}>TOTAL</div>
             <div style={{ fontSize: '1.3rem', fontWeight: 700 }}>{formatMoney(invoice.total, invoice.currency)}</div>
-            <div className="muted">Balance due: <strong>{formatMoney(chargeTotal - paid, invoice.currency)}</strong></div>
+            <div className="muted">Balance due: <strong>{formatMoney(balance, invoice.currency)}</strong></div>
           </div>
         </div>
       </div>

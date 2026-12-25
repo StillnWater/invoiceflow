@@ -2,6 +2,7 @@ import { Invoice } from '../models/invoice.model.js';
 import { Client } from '../models/client.model.js';
 import { Counter } from '../models/counter.model.js';
 import { toPaise } from '../utils/money.js';
+import { validateInvoiceValues, validateTotals, validationError } from '../utils/validation.js';
 
 export const getNextInvoiceNumber = async (freelancerId) => {
   const counter = await Counter.findOneAndUpdate(
@@ -21,12 +22,16 @@ export const calculateTotals = (items, taxRate = 0) => {
   }
   const taxAmount = Math.round((subtotal * taxRate) / 100);
   const total = subtotal + taxAmount;
-  return { subtotal, taxAmount, total };
+  const totals = { subtotal, taxAmount, total };
+  validateTotals(totals);
+  return totals;
 };
 
 export const createDraftInvoice = async (freelancerId, data) => {
   const { clientId, items, taxRate = 0, dueDate, notes, currency = 'INR' } = data;
 
+  validateInvoiceValues({ items, taxRate, dueDate });
+  if (typeof clientId !== 'string' || !/^[a-f\d]{24}$/i.test(clientId)) throw validationError('Invalid client ID');
   // Verify client belongs to freelancer
   const client = await Client.findOne({ _id: clientId, freelancer: freelancerId });
   if (!client) {

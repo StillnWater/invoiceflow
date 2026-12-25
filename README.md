@@ -23,11 +23,11 @@ InvoiceFlow solves this by making every money event a **permanent ledger entry**
 | Payment received | `PAYMENT` (CREDIT — client owes less) |
 | Invoice voided | `REVERSAL` (cancels an earlier entry) |
 
-Amount owed = sum of entries. Mongoose hooks make ledger entries impossible to update or delete (proved by test). Payments are idempotent (client-generated `idempotencyKey`) and guarded by a per-invoice async mutex, so concurrent payments can never exceed the total.
+Amount owed = sum of entries. Mongoose hooks protect ledger entries against ordinary model updates and deletes (covered by tests). Payment retries are idempotent and invoice mutations are serialized within one server process. This prototype is not ready for production financial data without durable transactions, operational backups and a separate security review.
 
 | Layer | Choice | Why |
 |---|---|---|
-| Frontend | React 18, Vite, React Router v6 | Fast dev server, SPA routing with role-based guards |
+| Frontend | React 18, Vite, React Router v7 | Fast dev server, SPA routing with role-based guards |
 | Styling | Hand-rolled CSS (design tokens in `:root`) | Zero dependencies, small bundle |
 | Backend | Node.js, Express | Simple, ubiquitous, easy to reason about |
 | Database | MongoDB + Mongoose | Documents fit the domain; schema hooks enforce ledger immutability |
@@ -51,7 +51,7 @@ React SPA (5173) ──proxy /api──> Express API (3000) ──> MongoDB
 
 ## C. How to Run
 
-**Prerequisites:** Node.js 18+, MongoDB running locally (or an Atlas URI).
+**Prerequisites:** Node.js 22.12+, MongoDB running locally (or an Atlas URI).
 
 ```bash
 # 1. Install
@@ -63,7 +63,9 @@ cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env   # only needed if not using the Vite proxy
 
 # 3. Seed demo data
-npm run seed         # idempotent;  npm run seed:reset  to wipe and reseed
+npm run seed         # idempotent; only for local development
+# To wipe a disposable development database and reseed:
+# INVOICEFLOW_ALLOW_DEMO_RESET=true npm run seed:reset
 
 # 4. Run
 npm run dev          # backend on :3000, frontend on :5173 (Vite proxies /api)
@@ -167,15 +169,17 @@ Replaying the same `idempotencyKey` returns the original payment with `200` and 
 
 ## Test coverage
 
-`npm test` (52 integration tests over real HTTP + MongoDB):
+`npm test` (backend integration and unit tests):
 
 - **Auth** — register, login, wrong password, HttpOnly cookie, duplicate email, invalid role
 - **Authorization** — cross-freelancer and cross-client access → `403`/`404`; non-admin on `/admin/*` → `403`
 - **Invoices** — server-side total calculation with tax & rounding, gap-free sequential numbering, DRAFT-only edit/delete (`409`)
-- **Payments** — partial → `PARTIALLY_PAID`, full → `PAID`, overpayment → `400`, idempotency replay, **5 parallel payments can never exceed the total** (per-invoice mutex)
+- **Payments** — partial/full, overpayment rejection, idempotency, append-only reversals and parallel payments in one process
 - **Ledger** — update/delete attempts throw (immutability hooks); void creates `REVERSAL`; statement running balance matches invoice balances
 - **Analytics** — KPIs match manual sums; drafts excluded; empty state for new freelancer
 - **Admin** — overview, user filters, suspend → token immediately rejected, self/admin suspension guards
+
+For frontend checks, run `npm --prefix frontend test -- --run` and `npm --prefix frontend run build`. Existing ledgers created before the reversal fixes require a separate reconciliation; upgrading code does not rewrite existing ledger entries.
 
 ## Contributing
 

@@ -15,6 +15,7 @@ const paymentSchema = new mongoose.Schema({
     type: Number,
     required: [true, 'Amount is required'],
     min: [1, 'Amount must be at least 1'],
+    validate: { validator: Number.isSafeInteger, message: 'Amount must be integer paise' },
   },
   method: {
     type: String,

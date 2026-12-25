@@ -18,7 +18,7 @@ export const getInvoicePdf = async (req, res, next) => {
       return res.status(403).json({ message: 'Access denied' });
     }
     if (req.user.role === 'CLIENT') {
-      const clientRecord = await Client.findOne({ user: req.user._id, _id: invoice.client._id });
+      const clientRecord = await Client.findOne({ user: req.user._id, _id: invoice.client?._id, freelancer: invoice.freelancer?._id });
       if (!clientRecord || invoice.status === 'DRAFT') {
         return res.status(403).json({ message: 'Access denied' });
       }

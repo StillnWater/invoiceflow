@@ -27,15 +27,21 @@ export const postPayment = async ({ freelancer, client, invoice, payment, amount
 };
 
 export const postReversal = async ({ reverses, freelancer, client, invoice, payment, amount, memo }) => {
+  const original = await LedgerEntry.findOne({ _id: reverses, freelancer, client, invoice });
+  if (!original || original.type === 'REVERSAL' || original.amount !== amount) {
+    throw new Error('Invalid ledger entry to reverse');
+  }
+  const existing = await LedgerEntry.findOne({ type: 'REVERSAL', reverses: original._id });
+  if (existing) return existing;
   return LedgerEntry.create({
     freelancer,
     client,
     invoice,
-    payment,
+    payment: payment || original.payment,
     type: 'REVERSAL',
-    amount,
-    direction: reverses.direction === 'DEBIT' ? 'CREDIT' : 'DEBIT',
-    reverses,
+    amount: original.amount,
+    direction: original.direction === 'DEBIT' ? 'CREDIT' : 'DEBIT',
+    reverses: original._id,
     memo,
   });
 };
@@ -47,8 +53,8 @@ export const getInvoiceBalance = async (invoiceId) => {
   }, 0);
 };
 
-export const getClientStatement = async (clientFilter, { startDate, endDate, page = 1, limit = 20 }) => {
-  const query = { client: clientFilter };
+export const getClientStatement = async (clientFilter, { startDate, endDate, page = 1, limit = 20, freelancer }) => {
+  const query = { client: clientFilter, ...(freelancer ? { freelancer } : {}) };
 
   if (startDate || endDate) {
     query.createdAt = {};

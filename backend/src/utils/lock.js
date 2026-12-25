@@ -20,11 +20,14 @@ export const acquireLock = (key, timeoutMs = 30000) => {
     }
 
     const queue = lockQueues.get(key);
-    const timer = setTimeout(() => {
+    const waiter = { resolve, reject, timer: null };
+    waiter.timer = setTimeout(() => {
+      const index = queue.indexOf(waiter);
+      if (index >= 0) queue.splice(index, 1);
       reject(new Error('Lock acquisition timeout'));
     }, timeoutMs);
 
-    queue.push({ resolve, reject, timer });
+    queue.push(waiter);
   });
 };
 

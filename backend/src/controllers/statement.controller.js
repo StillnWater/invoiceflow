@@ -1,9 +1,11 @@
 import { Client } from '../models/client.model.js';
 import { getClientStatement } from '../services/ledger.service.js';
+import { parsePagination } from '../utils/validation.js';
 
 export const getClientStatementController = async (req, res, next) => {
   try {
-    const { startDate, endDate, page = 1, limit = 20 } = req.query;
+    const { startDate, endDate } = req.query;
+    const { page, limit } = parsePagination(req.query);
 
     const client = await Client.findOne({
       _id: req.params.id,
@@ -16,7 +18,7 @@ export const getClientStatementController = async (req, res, next) => {
 
     const statement = await getClientStatement(
       client._id,
-      { startDate, endDate, page: Number(page), limit: Number(limit) }
+      { startDate, endDate, page, limit, freelancer: req.user._id }
     );
 
     res.json({

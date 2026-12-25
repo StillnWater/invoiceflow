@@ -7,6 +7,7 @@ import { postCharge, postPayment, postReversal, getInvoiceBalance } from '../ser
 import { generateInvoicePdf } from '../services/pdf.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
 import { withLock } from '../utils/lock.js';
+import { parsePagination, validateInvoiceValues } from '../utils/validation.js';
 
 export const createInvoice = async (req, res, next) => {
   try {
@@ -24,17 +25,18 @@ const VALID_STATUSES = ['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'VOID'];
 
 export const getInvoices = async (req, res, next) => {
   try {
-    const { status, client, page = 1, limit = 10 } = req.query;
+    const { status, client } = req.query;
+    const { page, limit } = parsePagination(req.query, 10);
     const query = {};
 
     if (req.user.role === 'FREELANCER') {
       query.freelancer = req.user._id;
     } else if (req.user.role === 'CLIENT') {
-      const clientRecord = await Client.findOne({ user: req.user._id });
-      if (!clientRecord) {
+      const clientRecords = await Client.find({ user: req.user._id }).select('_id freelancer');
+      if (clientRecords.length === 0) {
         return res.json({ invoices: [], total: 0, pages: 0 });
       }
-      query.client = clientRecord._id;
+      query.$or = clientRecords.map(record => ({ client: record._id, freelancer: record.freelancer }));
       query.status = { $ne: 'DRAFT' };
     } else if (req.user.role === 'ADMIN') {
       // Admin sees all
@@ -99,7 +101,7 @@ export const getInvoiceById = async (req, res, next) => {
       return res.status(403).json({ message: 'Access denied' });
     }
     if (req.user.role === 'CLIENT') {
-      const clientRecord = await Client.findOne({ user: req.user._id, _id: invoice.client._id });
+      const clientRecord = await Client.findOne({ user: req.user._id, _id: invoice.client?._id, freelancer: invoice.freelancer?._id });
       if (!clientRecord || invoice.status === 'DRAFT') {
         return res.status(403).json({ message: 'Access denied' });
       }
@@ -120,40 +122,40 @@ export const getInvoiceById = async (req, res, next) => {
 
 export const updateInvoice = async (req, res, next) => {
   try {
-    const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id });
+    await withLock('invoice-' + req.params.id.toLowerCase(), async () => {
+      const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id });
 
-    if (!invoice) {
-      return res.status(404).json({ message: 'Invoice not found' });
-    }
+      if (!invoice) {
+        return res.status(404).json({ message: 'Invoice not found' });
+      }
 
-    if (invoice.status !== 'DRAFT') {
-      return res.status(409).json({ message: 'Only draft invoices can be edited' });
-    }
+      if (invoice.status !== 'DRAFT') {
+        return res.status(409).json({ message: 'Only draft invoices can be edited' });
+      }
 
-    const { clientId, items, taxRate = 0, dueDate, notes, currency } = req.body;
-
-    if (items) {
+      const { clientId, items = invoice.items, taxRate = invoice.taxRate, dueDate = invoice.dueDate, notes, currency } = req.body;
+      if (clientId !== undefined) {
+        if (typeof clientId !== 'string' || !/^[a-f\d]{24}$/i.test(clientId)) {
+          return res.status(400).json({ message: 'Invalid client ID' });
+        }
+        const client = await Client.findOne({ _id: clientId, freelancer: req.user._id });
+        if (!client) return res.status(404).json({ message: 'Client not found' });
+        invoice.client = client._id;
+      }
+      validateInvoiceValues({ items, taxRate, dueDate });
       const { subtotal, taxAmount, total } = calculateTotals(items, taxRate);
       invoice.items = items;
       invoice.subtotal = subtotal;
-      invoice.taxAmount = taxAmount;
-      invoice.total = total;
-    }
-
-    if (clientId) invoice.client = clientId;
-    if (taxRate !== undefined) {
       invoice.taxRate = taxRate;
-      const { subtotal, taxAmount, total } = calculateTotals(invoice.items, taxRate);
-      invoice.subtotal = subtotal;
       invoice.taxAmount = taxAmount;
       invoice.total = total;
-    }
-    if (dueDate) invoice.dueDate = dueDate;
-    if (notes !== undefined) invoice.notes = notes;
-    if (currency) invoice.currency = currency;
+      invoice.dueDate = dueDate;
+      if (notes !== undefined) invoice.notes = notes;
+      if (currency) invoice.currency = currency;
 
-    await invoice.save();
-    res.json({ message: 'Invoice updated successfully', invoice });
+      await invoice.save();
+      res.json({ message: 'Invoice updated successfully', invoice });
+    });
   } catch (error) {
     next(error);
   }
@@ -161,18 +163,20 @@ export const updateInvoice = async (req, res, next) => {
 
 export const deleteInvoice = async (req, res, next) => {
   try {
-    const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id });
+    await withLock('invoice-' + req.params.id.toLowerCase(), async () => {
+      const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id });
 
-    if (!invoice) {
-      return res.status(404).json({ message: 'Invoice not found' });
-    }
+      if (!invoice) {
+        return res.status(404).json({ message: 'Invoice not found' });
+      }
 
-    if (invoice.status !== 'DRAFT') {
-      return res.status(409).json({ message: 'Only draft invoices can be deleted' });
-    }
+      if (invoice.status !== 'DRAFT') {
+        return res.status(409).json({ message: 'Only draft invoices can be deleted' });
+      }
 
-    await invoice.deleteOne();
-    res.json({ message: 'Invoice deleted successfully' });
+      await invoice.deleteOne();
+      res.json({ message: 'Invoice deleted successfully' });
+    });
   } catch (error) {
     next(error);
   }
@@ -180,47 +184,49 @@ export const deleteInvoice = async (req, res, next) => {
 
 export const sendInvoice = async (req, res, next) => {
   try {
-    const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id });
+    await withLock('invoice-' + req.params.id.toLowerCase(), async () => {
+      const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id });
 
-    if (!invoice) {
-      return res.status(404).json({ message: 'Invoice not found' });
-    }
+      if (!invoice) {
+        return res.status(404).json({ message: 'Invoice not found' });
+      }
 
-    if (invoice.status !== 'DRAFT') {
-      return res.status(409).json({ message: `Invoice is in ${invoice.status} status, cannot send again` });
-    }
+      if (invoice.status !== 'DRAFT') {
+        return res.status(409).json({ message: `Invoice is in ${invoice.status} status, cannot send again` });
+      }
 
-    if (invoice.total <= 0) {
-      return res.status(400).json({ message: 'Total must be greater than 0 to send' });
-    }
+      if (invoice.total <= 0) {
+        return res.status(400).json({ message: 'Total must be greater than 0 to send' });
+      }
 
-    // Get client for the charge entry
-    const client = await Client.findById(invoice.client);
-    if (!client) {
-      return res.status(404).json({ message: 'Client not found' });
-    }
+      // Get client for the charge entry
+      const client = await Client.findOne({ _id: invoice.client, freelancer: req.user._id });
+      if (!client) {
+        return res.status(404).json({ message: 'Client not found' });
+      }
 
-    // Update invoice status
-    invoice.status = 'SENT';
-    invoice.sentAt = new Date();
-    await invoice.save();
+      // Update invoice status
+      invoice.status = 'SENT';
+      invoice.sentAt = new Date();
+      await invoice.save();
 
-    // Create ledger entry for the charge
-    await postCharge({
-      freelancer: req.user._id,
-      client: client._id,
-      invoice: invoice._id,
-      amount: invoice.total,
-      memo: `Charge for ${invoice.number}`,
-    });
+      // Create ledger entry for the charge
+      await postCharge({
+        freelancer: req.user._id,
+        client: client._id,
+        invoice: invoice._id,
+        amount: invoice.total,
+        memo: `Charge for ${invoice.number}`,
+      });
 
-    // Fire-and-forget email
-    sendInvoiceEmail(invoice, client, req.user).catch(() => {});
+      // Fire-and-forget email
+      sendInvoiceEmail(invoice, client, req.user).catch(() => {});
 
-    res.json({
-      message: 'Invoice sent successfully',
-      invoice,
-      balance: await getInvoiceBalance(invoice._id),
+      res.json({
+        message: 'Invoice sent successfully',
+        invoice,
+        balance: await getInvoiceBalance(invoice._id),
+      });
     });
   } catch (error) {
     next(error);
@@ -229,70 +235,72 @@ export const sendInvoice = async (req, res, next) => {
 
 export const voidInvoice = async (req, res, next) => {
   try {
-    const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id })
-      .populate('client');
+    await withLock('invoice-' + req.params.id.toLowerCase(), async () => {
+      const invoice = await Invoice.findOne({ _id: req.params.id, freelancer: req.user._id })
+        .populate('client');
 
-    if (!invoice) {
-      return res.status(404).json({ message: 'Invoice not found' });
-    }
+      if (!invoice) {
+        return res.status(404).json({ message: 'Invoice not found' });
+      }
 
-    if (invoice.status === 'DRAFT') {
-      return res.status(400).json({ message: 'Only sent invoices can be voided' });
-    }
+      if (invoice.status === 'DRAFT' || invoice.status === 'VOID') {
+        return res.status(400).json({ message: 'Only sent invoices can be voided' });
+      }
 
-    // Check if there are completed payments
-    const completedPayments = await Payment.countDocuments({
-      invoice: invoice._id,
-      status: 'COMPLETED',
+      // Check if there are completed payments
+      const completedPayments = await Payment.countDocuments({
+        invoice: invoice._id,
+        status: 'COMPLETED',
+      });
+
+      if (completedPayments > 0) {
+        return res.status(400).json({ message: 'Cannot void invoice with completed payments. Refund flow is out of scope.' });
+      }
+
+      // Get existing ledger entries to reverse them
+      let chargeEntry = null;
+      let paymentEntries = [];
+
+      const reversesFilter = { $or: [{ reverses: null }, { reverses: { $exists: false } }] };
+
+      if (invoice.status === 'SENT') {
+        chargeEntry = await LedgerEntry.findOne({ invoice: invoice._id, type: 'CHARGE', ...reversesFilter });
+      } else if (invoice.status === 'PARTIALLY_PAID' || invoice.status === 'PAID') {
+        chargeEntry = await LedgerEntry.findOne({ invoice: invoice._id, type: 'CHARGE', ...reversesFilter });
+        paymentEntries = await LedgerEntry.find({ invoice: invoice._id, type: 'PAYMENT', ...reversesFilter });
+      }
+
+      // Update invoice status
+      invoice.status = 'VOID';
+      invoice.voidedAt = new Date();
+      await invoice.save();
+
+      // Create reversals
+      if (chargeEntry) {
+        await postReversal({
+          reverses: chargeEntry._id,
+          freelancer: req.user._id,
+          client: invoice.client._id,
+          invoice: invoice._id,
+          amount: chargeEntry.amount,
+          memo: `Reversal of charge ${invoice.number}`,
+        });
+      }
+
+      for (const paymentEntry of paymentEntries) {
+        await postReversal({
+          reverses: paymentEntry._id,
+          freelancer: req.user._id,
+          client: invoice.client._id,
+          invoice: invoice._id,
+          payment: paymentEntry.payment,
+          amount: paymentEntry.amount,
+          memo: `Reversal of payment for ${invoice.number}`,
+        });
+      }
+
+      res.json({ message: 'Invoice voided successfully', invoice });
     });
-
-    if (completedPayments > 0) {
-      return res.status(400).json({ message: 'Cannot void invoice with completed payments. Refund flow is out of scope.' });
-    }
-
-    // Get existing ledger entries to reverse them
-    let chargeEntry = null;
-    let paymentEntries = [];
-
-    const reversesFilter = { $or: [{ reverses: null }, { reverses: { $exists: false } }] };
-
-    if (invoice.status === 'SENT') {
-      chargeEntry = await LedgerEntry.findOne({ invoice: invoice._id, type: 'CHARGE', ...reversesFilter });
-    } else if (invoice.status === 'PARTIALLY_PAID' || invoice.status === 'PAID') {
-      chargeEntry = await LedgerEntry.findOne({ invoice: invoice._id, type: 'CHARGE', ...reversesFilter });
-      paymentEntries = await LedgerEntry.find({ invoice: invoice._id, type: 'PAYMENT', ...reversesFilter });
-    }
-
-    // Update invoice status
-    invoice.status = 'VOID';
-    invoice.voidedAt = new Date();
-    await invoice.save();
-
-    // Create reversals
-    if (chargeEntry) {
-      await postReversal({
-        reverses: chargeEntry._id,
-        freelancer: req.user._id,
-        client: invoice.client._id,
-        invoice: invoice._id,
-        amount: chargeEntry.amount,
-        memo: `Reversal of charge ${invoice.number}`,
-      });
-    }
-
-    for (const paymentEntry of paymentEntries) {
-      await postReversal({
-        reverses: paymentEntry._id,
-        freelancer: req.user._id,
-        client: invoice.client._id,
-        invoice: invoice._id,
-        payment: paymentEntry.payment,
-        amount: paymentEntry.amount,
-        memo: `Reversal of payment for ${invoice.number}`,
-      });
-    }
-
-    res.json({ message: 'Invoice voided successfully', invoice });
   } catch (error) {
     next(error);
   }

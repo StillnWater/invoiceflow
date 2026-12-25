@@ -121,6 +121,12 @@ const invoiceFixtures = [
 
 const seed = async () => {
   const reset = process.argv.includes('--reset');
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Demo seeding is not permitted in production');
+  }
+  if (reset && process.env.INVOICEFLOW_ALLOW_DEMO_RESET !== 'true') {
+    throw new Error('Set INVOICEFLOW_ALLOW_DEMO_RESET=true only for a disposable development database');
+  }
 
   try {
     await mongoose.connect(MONGO_URI);

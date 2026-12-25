@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../../api/client';
 import { formatMoney, formatDate } from '../../utils/formatters';
+import { ledgerBalance } from '../../utils/ledger';
 import { Modal, StatusBadge, Toast } from '../../components/Modal';
 
 const METHODS = ['CASH', 'BANK_TRANSFER', 'UPI', 'CARD', 'OTHER'];
@@ -28,9 +29,7 @@ export function InvoiceDetailPage() {
   if (!data) return <div className="empty">Loading…</div>;
 
   const { invoice, payments, ledgerEntries } = data;
-  const chargeTotal = ledgerEntries.filter(e => e.type === 'CHARGE' && !e.reverses).reduce((s, e) => s + e.amount, 0);
-  const paid = ledgerEntries.filter(e => e.type === 'PAYMENT' && e.direction === 'CREDIT' && !e.reverses).reduce((s, e) => s + e.amount, 0);
-  const balance = chargeTotal - paid;
+  const balance = ledgerBalance(ledgerEntries);
 
   const send = async () => {
     try {
