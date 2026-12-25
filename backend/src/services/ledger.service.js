@@ -56,20 +56,27 @@ export const getInvoiceBalance = async (invoiceId) => {
 export const getClientStatement = async (clientFilter, { startDate, endDate, page = 1, limit = 20, freelancer }) => {
   const query = { client: clientFilter, ...(freelancer ? { freelancer } : {}) };
 
-  if (startDate || endDate) {
+  if (startDate !== undefined || endDate !== undefined) {
     query.createdAt = {};
-    const parsedStartDate = startDate ? new Date(startDate) : null;
-    const parsedEndDate = endDate ? new Date(endDate) : null;
-    const isDateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
-    const hasInvalidCalendarDate = (value, parsed) =>
-      isDateOnly(value) && parsed.toISOString().slice(0, 10) !== value;
+    const isDateOnly = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const isZonedTimestamp = (value) =>
+      typeof value === 'string' &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(value);
+    const parseDateFilter = (value) => {
+      if (value === undefined) return null;
+      if (!isDateOnly(value) && !isZonedTimestamp(value)) return new Date(NaN);
+      const parsed = new Date(value);
+      const calendarDate = value.slice(0, 10);
+      const calendarCheck = new Date(`${calendarDate}T00:00:00.000Z`);
+      if (calendarCheck.toISOString().slice(0, 10) !== calendarDate) return new Date(NaN);
+      return parsed;
+    };
+    const parsedStartDate = parseDateFilter(startDate);
+    const parsedEndDate = parseDateFilter(endDate);
 
     if (
-      (parsedStartDate &&
-        (Number.isNaN(parsedStartDate.getTime()) ||
-          hasInvalidCalendarDate(startDate, parsedStartDate))) ||
-      (parsedEndDate &&
-        (Number.isNaN(parsedEndDate.getTime()) || hasInvalidCalendarDate(endDate, parsedEndDate)))
+      (parsedStartDate && Number.isNaN(parsedStartDate.getTime())) ||
+      (parsedEndDate && Number.isNaN(parsedEndDate.getTime()))
     ) {
       const error = new Error('Invalid date range');
       error.status = 400;

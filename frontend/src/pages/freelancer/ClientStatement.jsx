@@ -16,17 +16,14 @@ export function ClientStatementPage() {
     if (startDate) params.set('startDate', startDate);
     if (endDate) params.set('endDate', endDate);
     api.get(`/clients/${id}/statement?${params}`)
-      .then(res => setData(res.data))
+      .then(res => { setData(res.data); setError(''); })
       .catch(err => setError(err.response?.data?.message || 'Failed to load statement'));
   }, [id, page, startDate, endDate]);
-
-  if (error) return <div className="error-text">{error}</div>;
-  if (!data) return <div className="empty">Loading statement…</div>;
 
   return (
     <div>
       <div className="topbar">
-        <h1>Statement — {data.client.name}</h1>
+        <h1>Statement{data ? ` — ${data.client.name}` : ''}</h1>
         <Link to="/freelancer/clients">← Back to clients</Link>
       </div>
 
@@ -42,11 +39,18 @@ export function ClientStatementPage() {
           </div>
         </div>
         <p className="muted" style={{ marginTop: '0.75rem' }}>
-          Closing balance: <strong>{formatMoney(data.closingBalance)}</strong> across {data.total} ledger entries.
+          Dates are interpreted in UTC, so an entry near midnight may appear under a different local date.
         </p>
+        {error && <p className="error-text">{error}</p>}
+        {data && (
+          <p className="muted" style={{ marginTop: '0.75rem' }}>
+            Closing balance: <strong>{formatMoney(data.closingBalance)}</strong> across {data.total} ledger entries.
+          </p>
+        )}
       </div>
 
-      <div className="card">
+      {!data && !error && <div className="empty">Loading statement…</div>}
+      {data && <div className="card">
         {data.entries.length === 0 ? (
           <div className="empty">No ledger entries in this period.</div>
         ) : (
@@ -68,9 +72,9 @@ export function ClientStatementPage() {
             </tbody>
           </table>
         )}
-      </div>
+      </div>}
 
-      {data.pages > 1 && (
+      {data && data.pages > 1 && (
         <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
           <button className="secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Prev</button>
           <span className="muted">Page {page} of {data.pages}</span>

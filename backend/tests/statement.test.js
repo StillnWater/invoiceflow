@@ -126,6 +126,12 @@ describe('Client Statement', () => {
 
   it('includes the entire selected end date and validates date ranges', async () => {
     const { LedgerEntry } = await import('../src/models/ledger.model.js');
+    const boundaryClient = new Client({
+      freelancer: freelancerId,
+      name: 'Boundary Client',
+      email: 'boundary@test.com',
+    });
+    await boundaryClient.save();
     const entries = [
       ['2026-12-25T00:00:00.000Z', 'start of end day'],
       ['2026-12-25T12:00:00.000Z', 'middle of end day'],
@@ -135,7 +141,7 @@ describe('Client Statement', () => {
     for (const [createdAt, memo] of entries) {
       await LedgerEntry.create({
         freelancer: freelancerId,
-        client: clientId,
+        client: boundaryClient._id,
         type: 'CHARGE',
         amount: 1,
         direction: 'DEBIT',
@@ -145,7 +151,7 @@ describe('Client Statement', () => {
     }
 
     const res = await request(app)
-      .get(`/api/clients/${clientId}/statement?startDate=2026-12-25&endDate=2026-12-25&limit=100`)
+      .get(`/api/clients/${boundaryClient._id}/statement?startDate=2026-12-25&endDate=2026-12-25&limit=100`)
       .set('Cookie', `token=${freelancerToken}`)
       .expect(200);
     assert.deepStrictEqual(
@@ -159,6 +165,14 @@ describe('Client Statement', () => {
       .expect(400);
     await request(app)
       .get(`/api/clients/${clientId}/statement?startDate=2026-12-26&endDate=2026-12-25`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(400);
+    await request(app)
+      .get(`/api/clients/${clientId}/statement?endDate=2026-12-25&endDate=2026-12-26`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(400);
+    await request(app)
+      .get(`/api/clients/${clientId}/statement?endDate=2026-12-25T12:00:00`)
       .set('Cookie', `token=${freelancerToken}`)
       .expect(400);
   });
