@@ -40,20 +40,22 @@ export const getInvoices = async (req, res, next) => {
       // Admin sees all
     }
 
-    // Whitelist scalar filter values — rejects NoSQL operator objects
-    // (e.g. ?status[$ne]=DRAFT) instead of passing them to Mongoose.
+    // Whitelist scalar filters, and intersect them with the authorization
+    // scope above rather than replacing its constraints.
+    const filters = [];
     if (status) {
       if (typeof status !== 'string' || !VALID_STATUSES.includes(status)) {
         return res.status(400).json({ message: 'Invalid status filter' });
       }
-      query.status = status;
+      filters.push({ status });
     }
     if (client) {
       if (typeof client !== 'string' || !/^[a-f\d]{24}$/i.test(client)) {
         return res.status(400).json({ message: 'Invalid client filter' });
       }
-      query.client = client;
+      filters.push({ client });
     }
+    if (filters.length) query.$and = filters;
 
     const skip = (Number(page) - 1) * Number(limit);
     const [invoices, total] = await Promise.all([
