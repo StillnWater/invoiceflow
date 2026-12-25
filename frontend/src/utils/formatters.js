@@ -4,6 +4,15 @@ export const fromPaise = (paise) => {
   return Number((paise / 100).toFixed(2));
 };
 
+// Line-item unit prices are stored in rupees; convert to paise for formatMoney.
+export const toPaise = (amount) => {
+  if (typeof amount !== 'number' || isNaN(amount)) return 0;
+  return Math.round(amount * 100);
+};
+
+export const lineAmountPaise = (quantity, unitPrice) =>
+  Math.round(quantity * toPaise(unitPrice));
+
 export const formatMoney = (paise, currency = 'INR') => {
   return `${currency} ${fromPaise(paise).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
