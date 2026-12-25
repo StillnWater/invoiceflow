@@ -123,4 +123,43 @@ describe('Client Statement', () => {
       .set('Cookie', `token=${freelancerToken}`)
       .expect(404);
   });
+
+  it('includes the entire selected end date and validates date ranges', async () => {
+    const { LedgerEntry } = await import('../src/models/ledger.model.js');
+    const entries = [
+      ['2026-12-25T00:00:00.000Z', 'start of end day'],
+      ['2026-12-25T12:00:00.000Z', 'middle of end day'],
+      ['2026-12-25T23:59:59.999Z', 'end of end day'],
+      ['2026-12-26T00:00:00.000Z', 'start of next day'],
+    ];
+    for (const [createdAt, memo] of entries) {
+      await LedgerEntry.create({
+        freelancer: freelancerId,
+        client: clientId,
+        type: 'CHARGE',
+        amount: 1,
+        direction: 'DEBIT',
+        memo,
+        createdAt: new Date(createdAt),
+      });
+    }
+
+    const res = await request(app)
+      .get(`/api/clients/${clientId}/statement?startDate=2026-12-25&endDate=2026-12-25&limit=100`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(200);
+    assert.deepStrictEqual(
+      res.body.entries.map((entry) => entry.memo).sort(),
+      ['end of end day', 'middle of end day', 'start of end day']
+    );
+
+    await request(app)
+      .get(`/api/clients/${clientId}/statement?endDate=not-a-date`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(400);
+    await request(app)
+      .get(`/api/clients/${clientId}/statement?startDate=2026-12-26&endDate=2026-12-25`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(400);
+  });
 });

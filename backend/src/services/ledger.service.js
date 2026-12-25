@@ -58,8 +58,44 @@ export const getClientStatement = async (clientFilter, { startDate, endDate, pag
 
   if (startDate || endDate) {
     query.createdAt = {};
-    if (startDate) query.createdAt.$gte = new Date(startDate);
-    if (endDate) query.createdAt.$lte = new Date(endDate);
+    const parsedStartDate = startDate ? new Date(startDate) : null;
+    const parsedEndDate = endDate ? new Date(endDate) : null;
+    const isDateOnly = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const hasInvalidCalendarDate = (value, parsed) =>
+      isDateOnly(value) && parsed.toISOString().slice(0, 10) !== value;
+
+    if (
+      (parsedStartDate &&
+        (Number.isNaN(parsedStartDate.getTime()) ||
+          hasInvalidCalendarDate(startDate, parsedStartDate))) ||
+      (parsedEndDate &&
+        (Number.isNaN(parsedEndDate.getTime()) || hasInvalidCalendarDate(endDate, parsedEndDate)))
+    ) {
+      const error = new Error('Invalid date range');
+      error.status = 400;
+      throw error;
+    }
+
+    let exclusiveEndDate = null;
+    if (parsedEndDate && isDateOnly(endDate)) {
+      // Date-only filters are interpreted in UTC; include the full end day.
+      exclusiveEndDate = new Date(parsedEndDate);
+      exclusiveEndDate.setUTCDate(exclusiveEndDate.getUTCDate() + 1);
+    }
+
+    if (
+      parsedStartDate &&
+      parsedEndDate &&
+      parsedStartDate >= (exclusiveEndDate || new Date(parsedEndDate.getTime() + 1))
+    ) {
+      const error = new Error('Invalid date range');
+      error.status = 400;
+      throw error;
+    }
+
+    if (parsedStartDate) query.createdAt.$gte = parsedStartDate;
+    if (exclusiveEndDate) query.createdAt.$lt = exclusiveEndDate;
+    else if (parsedEndDate) query.createdAt.$lte = parsedEndDate;
   }
 
   const [entries, total] = await Promise.all([
