@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../../api/client';
-import { formatMoney, formatDate } from '../../utils/formatters';
+import { formatMoney, formatDate, toPaise, lineAmountPaise } from '../../utils/formatters';
 import { ledgerBalance } from '../../utils/ledger';
 import { StatusBadge, Toast } from '../../components/Modal';
 
@@ -75,8 +75,8 @@ export function InvoiceViewPage() {
               <tr key={i}>
                 <td>{it.description}</td>
                 <td className="num">{it.quantity}</td>
-                <td className="num">{formatMoney(it.unitPrice, invoice.currency)}</td>
-                <td className="num">{formatMoney(Math.round(it.quantity * it.unitPrice), invoice.currency)}</td>
+                <td className="num">{formatMoney(toPaise(it.unitPrice), invoice.currency)}</td>
+                <td className="num">{formatMoney(lineAmountPaise(it.quantity, it.unitPrice), invoice.currency)}</td>
               </tr>
             ))}
           </tbody>
