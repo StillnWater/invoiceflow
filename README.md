@@ -72,7 +72,9 @@ npm run dev          # backend on :3000, frontend on :5173 (Vite proxies /api)
 npm test
 ```
 
-**Demo credentials (after seeding):**
+**Demo credentials (after seeding, for local development only):**
+
+Do not seed a public or production deployment with these credentials. Use a separate database for development and tests.
 
 | Role | Email | Password |
 |---|---|---|
@@ -174,3 +176,11 @@ Replaying the same `idempotencyKey` returns the original payment with `200` and 
 - **Ledger** — update/delete attempts throw (immutability hooks); void creates `REVERSAL`; statement running balance matches invoice balances
 - **Analytics** — KPIs match manual sums; drafts excluded; empty state for new freelancer
 - **Admin** — overview, user filters, suspend → token immediately rejected, self/admin suspension guards
+
+## Contributing
+
+Bug reports, reproducible examples, tests, and focused improvements are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, safe test isolation, and pull request guidance.
+
+## License
+
+InvoiceFlow is released under the [MIT License](LICENSE). Third-party dependencies retain their own licenses.
