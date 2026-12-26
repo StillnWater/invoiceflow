@@ -38,18 +38,18 @@ export function ClientStatementPage() {
       <div className="card">
         <div className="form-row">
           <div>
-            <label>From</label>
-            <input type="date" value={startDate} onChange={e => { setPage(1); setStartDate(e.target.value); }} />
+            <label htmlFor="from">From</label>
+            <input id="from" type="date" value={startDate} onChange={e => { setPage(1); setStartDate(e.target.value); }} />
           </div>
           <div>
-            <label>To</label>
-            <input type="date" value={endDate} onChange={e => { setPage(1); setEndDate(e.target.value); }} />
+            <label htmlFor="to">To</label>
+            <input id="to" type="date" value={endDate} onChange={e => { setPage(1); setEndDate(e.target.value); }} />
           </div>
         </div>
         <p className="muted" style={{ marginTop: '0.75rem' }}>
           Dates are interpreted in UTC, so an entry near midnight may appear under a different local date.
         </p>
-        {error && <p className="error-text">{error}</p>}
+        {error && <p className="error-text" role="alert">{error}</p>}
         {data && (
           <p className="muted" style={{ marginTop: '0.75rem' }}>
             Closing balance: <strong>{formatMoney(data.closingBalance)}</strong> across {data.total} ledger entries.
@@ -57,7 +57,7 @@ export function ClientStatementPage() {
         )}
       </div>
 
-      {!data && !error && <div className="empty">Loading statement…</div>}
+      {!data && !error && <div className="skeleton" role="status">Loading statement…</div>}
       {data && <div className="card">
         {data.entries.length === 0 ? (
           <div className="empty">No ledger entries in this period.</div>
@@ -69,12 +69,12 @@ export function ClientStatementPage() {
             <tbody>
               {data.entries.map(e => (
                 <tr key={e._id} className={`ledger-row ${e.type}`}>
-                  <td>{formatDate(e.createdAt)}</td>
-                  <td>{e.type}</td>
-                  <td className="muted">{e.memo}</td>
-                  <td className="num">{e.direction === 'DEBIT' ? formatMoney(e.amount) : ''}</td>
-                  <td className="num">{e.direction === 'CREDIT' ? formatMoney(e.amount) : ''}</td>
-                  <td className="num"><strong>{formatMoney(e.runningBalance)}</strong></td>
+                  <td data-label="Date">{formatDate(e.createdAt)}</td>
+                  <td data-label="Type">{e.type}</td>
+                  <td data-label="Memo" className="muted">{e.memo}</td>
+                  <td data-label="Debit" className="num">{e.direction === 'DEBIT' ? formatMoney(e.amount) : ''}</td>
+                  <td data-label="Credit" className="num">{e.direction === 'CREDIT' ? formatMoney(e.amount) : ''}</td>
+                  <td data-label="Balance" className="num"><strong>{formatMoney(e.runningBalance)}</strong></td>
                 </tr>
               ))}
             </tbody>

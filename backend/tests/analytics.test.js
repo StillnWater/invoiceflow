@@ -145,6 +145,18 @@ describe('Analytics', () => {
     assert.strictEqual(res.body.topClients.length, 1);
     assert.strictEqual(res.body.topClients[0].invoiced, 30000);
 
+    assert.equal(res.body.recentInvoices.length, 3);
+    assert.equal(res.body.recentPayments[0].invoice._id, invA.body.invoice._id);
+    assert.equal(res.body.recentPayments[0].amount, 4000);
+    assert.equal(res.body.upcomingInvoices.length, 1);
+    assert.equal(res.body.upcomingInvoices[0].balance, 6000);
+    for (const [view, expected] of Object.entries({ invoiced: 2, collected: 1, outstanding: 2, overdue: 1 })) {
+      const list = await request(app).get('/api/invoices').query({ view })
+        .set('Cookie', `token=${freelancerToken}`).expect(200);
+      assert.equal(list.body.total, expected);
+      if (view === 'overdue') assert.equal(list.body.invoices[0]._id, invB.body.invoice._id);
+    }
+
     // overdueInvoices detail
     assert.strictEqual(res.body.overdueInvoices.length, 1);
     assert.strictEqual(res.body.overdueInvoices[0].balance, 20000);

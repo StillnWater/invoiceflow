@@ -33,11 +33,28 @@ const invoiceSchema = new mongoose.Schema({
     required: [true, 'Invoice number is required'],
   },
   items: [invoiceItemSchema],
+  seller: { name: String, address: String, phone: String },
   subtotal: {
     type: Number,
     required: true,
     default: 0,
   },
+  discountRate: { type: Number, default: 0, min: 0, max: 100 },
+  discountAmount: { type: Number, default: 0 },
+  terms: { type: String, maxlength: 500, default: '' },
+  template: { type: String, enum: ['Classic', 'Indigo', 'Forest'], default: 'Classic' },
+  logo: String,
+  signature: String,
+  frequency: { type: String, enum: ['none', 'weekly', 'monthly', 'yearly'], default: 'none' },
+  nextRun: Date,
+  reminders: { type: Boolean, default: false },
+  reminderDates: [Date],
+  reminderClaim: Date,
+  occurrence: String,
+  gst: { type: new mongoose.Schema({
+    mode: String, supplierId: String, buyerId: String, supplierAddress: String,
+    buyerAddress: String, place: String, code: String,
+  }, { _id: false }), default: null },
   taxRate: {
     type: Number,
     min: 0,
@@ -86,7 +103,8 @@ const invoiceSchema = new mongoose.Schema({
   timestamps: true,
 });
 
-// Indexes
+invoiceSchema.index({ occurrence: 1 }, { unique: true, sparse: true });
+invoiceSchema.index({ nextRun: 1 });
 invoiceSchema.index({ freelancer: 1, number: 1 }, { unique: true });
 invoiceSchema.index({ freelancer: 1, client: 1 });
 invoiceSchema.index({ freelancer: 1, status: 1 });

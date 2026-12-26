@@ -654,7 +654,8 @@ button:disabled {
 
 .auth-page {
   width: min(100% - 32px, 420px);
-  margin: clamp(2.5rem, 9vh, 6rem) auto;
+  margin: 0 auto;
+  padding-block: clamp(1rem, 9dvh, 6rem) 1rem;
 }
 
 .auth-page > h1 {
@@ -800,7 +801,7 @@ button:disabled {
   }
 
   .auth-page {
-    margin: 2.5rem auto;
+    padding-top: min(2.5rem, 6dvh);
   }
 }
 

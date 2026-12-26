@@ -1,3 +1,4 @@
+import { audit } from './workspace.js';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/user.model.js';
 
@@ -27,6 +28,8 @@ export const authMiddleware = async (req, res, next) => {
     }
 
     req.user = user;
+    req.actor = user;
+    audit(req, res);
     next();
   } catch (error) {
     if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {

@@ -1,12 +1,15 @@
+import { useWorkspace } from '../../context/Workspace';
 import { useEffect, useState, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api/client';
 import { Modal, ModalTrigger, Toast } from '../../components/Modal';
 
 const EMPTY_FORM = { name: '', email: '', company: '', address: '', phone: '', createLogin: false };
 
 export function ClientsPage() {
-  const [clients, setClients] = useState([]);
+  const { can } = useWorkspace();
+  const [search, setSearch] = useSearchParams();
+  const [clients, setClients] = useState(null);
   const [showArchived, setShowArchived] = useState(false);
   const [modal, setModal] = useState(null); // null | {mode:'add'} | {mode:'edit', client}
   const [form, setForm] = useState(EMPTY_FORM);
@@ -28,6 +31,13 @@ export function ClientsPage() {
   };
 
   const openAdd = () => { setForm(EMPTY_FORM); setError(''); setModal({ mode: 'add' }); };
+  useEffect(() => {
+    if (can('clients') && search.get('add') === '1') {
+      setModal({ mode: 'add' });
+      setSearch({}, { replace: true });
+    }
+  }, [search, setSearch]);
+
   const openEdit = (client) => {
     setForm({
       name: client.name, email: client.email, company: client.company || '',
@@ -77,11 +87,12 @@ export function ClientsPage() {
             <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} style={{ width: 'auto' }} />
             {' '}Show archived
           </label>
-          <ModalTrigger onClick={openAdd}>Add client</ModalTrigger>
+          {can('clients') && <ModalTrigger onClick={openAdd}>Add client</ModalTrigger>}
         </div>
       </div>
 
-      {clients.length === 0 ? (
+      {error && !modal && <div role="alert" className="error-text">{error}</div>}
+      {!clients ? (error ? null : <div role="status" className="skeleton">Loading clients…</div>) : clients.length === 0 ? (
         <div className="empty">No clients yet. Click “Add client” to create one.</div>
       ) : (
         <div className="card">
@@ -92,16 +103,16 @@ export function ClientsPage() {
             <tbody>
               {clients.map(c => (
                 <tr key={c._id}>
-                  <td>{c.name}</td>
-                  <td>{c.email}</td>
-                  <td>{c.company || '—'}</td>
-                  <td>{c.user ? '✓' : '—'}</td>
-                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <Link to={`/freelancer/clients/${c._id}/statement`}>Statement</Link>{' | '}
+                  <td data-label="Name"><Link to={'/freelancer/clients/' + c._id}>{c.name}</Link></td>
+                  <td data-label="Email">{c.email}</td>
+                  <td data-label="Company">{c.company || '—'}</td>
+                  <td data-label="Login">{c.user ? '✓' : '—'}</td>
+                  <td data-label="Actions" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <Link to={`/freelancer/clients/${c._id}/statement`}>Statement</Link>{can('clients') && <>{' | '}
                     <ModalTrigger className="secondary" style={{ padding: '0.2rem 0.6rem' }} onClick={() => openEdit(c)}>Edit</ModalTrigger>{' '}
                     <button className="secondary" style={{ padding: '0.2rem 0.6rem' }} onClick={() => toggleArchive(c)}>
                       {c.archived ? 'Unarchive' : 'Archive'}
-                    </button>
+                    </button></>}
                   </td>
                 </tr>
               ))}
@@ -112,24 +123,24 @@ export function ClientsPage() {
 
       {modal && (
         <Modal title={modal.mode === 'add' ? 'Add client' : 'Edit client'} onClose={() => setModal(null)}>
-          {error && <div className="error-text">{error}</div>}
+          {error && <div className="error-text" role="alert">{error}</div>}
           <form onSubmit={handleSubmit}>
-            <label>Name *</label>
-            <input value={form.name} onChange={set('name')} required />
-            <label>Email *</label>
-            <input type="email" value={form.email} onChange={set('email')} required />
+            <label htmlFor="name">Name *</label>
+            <input id="name" value={form.name} onChange={set('name')} required />
+            <label htmlFor="email">Email *</label>
+            <input id="email" type="email" value={form.email} onChange={set('email')} required />
             <div className="form-row">
               <div>
-                <label>Company</label>
-                <input value={form.company} onChange={set('company')} />
+                <label htmlFor="company">Company</label>
+                <input id="company" value={form.company} onChange={set('company')} />
               </div>
               <div>
-                <label>Phone</label>
-                <input value={form.phone} onChange={set('phone')} />
+                <label htmlFor="phone">Phone</label>
+                <input id="phone" value={form.phone} onChange={set('phone')} />
               </div>
             </div>
-            <label>Address</label>
-            <textarea rows={2} value={form.address} onChange={set('address')} />
+            <label htmlFor="address">Address</label>
+            <textarea id="address" rows={2} value={form.address} onChange={set('address')} />
             {modal.mode === 'add' && (
               <label style={{ marginTop: '1rem' }}>
                 <input type="checkbox" checked={form.createLogin} onChange={set('createLogin')} style={{ width: 'auto' }} />

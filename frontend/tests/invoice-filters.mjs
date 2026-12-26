@@ -36,6 +36,10 @@ test('only the current invoice filter and page control the list', async t => {
     if (url.pathname === path) return route.fulfill({ path: 'dist/index.html' });
     if (/^\/assets\/[\w.-]+\.(css|js)$/.test(url.pathname)) return route.fulfill({ path: 'dist' + url.pathname });
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'FREELANCER', name: 'Example' } } });
+    if (url.pathname === '/api/workspace') return route.fulfill({ json: {
+      business: {}, owner: { name: 'Example' }, teams: [], hidden: [], permissions: [],
+    } });
+    if (url.pathname === '/api/workspace/notifications') return route.fulfill({ json: [] });
     if (url.pathname !== '/api/invoices') return route.abort();
     const status = url.searchParams.get('status') || 'ALL';
     const number = Number(url.searchParams.get('page'));
@@ -62,7 +66,7 @@ test('only the current invoice filter and page control the list', async t => {
 
   try {
     await page.goto(origin + path);
-    const filter = page.locator('select');
+    const filter = page.getByRole('combobox', { name: 'Show', exact: true });
     await page.getByText('TEST-ALL-1', { exact: true }).waitFor();
     await filter.selectOption('SENT');
     await page.getByText('TEST-SENT-1', { exact: true }).waitFor();
@@ -97,13 +101,13 @@ test('only the current invoice filter and page control the list', async t => {
     await filter.selectOption('VOID');
     await voidRequested.promise;
     assert.equal(await page.getByText('TEST-PAID-2', { exact: true }).count(), 0);
-    await page.getByText('Loading invoices...', { exact: true }).waitFor();
+    await page.getByText('Loading invoices…', { exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Invoices', exact: true }).count(), 1);
     assert.equal(await page.getByText(/Page \d+ of \d+/).count(), 0);
     releaseVoid.resolve();
     await page.getByText('Synthetic invoice failure', { exact: true }).waitFor();
     assert.equal(await page.getByText('TEST-PAID-2', { exact: true }).count(), 0);
-    assert.equal(await page.getByText('No invoices found.', { exact: false }).count(), 0);
+    assert.equal(await page.locator('.empty').count(), 0);
     assert.equal(await page.getByRole('heading', { name: 'Invoices', exact: true }).count(), 1);
     await filter.selectOption('SENT');
     await page.getByText('TEST-SENT-1', { exact: true }).waitFor();

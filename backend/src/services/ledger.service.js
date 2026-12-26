@@ -53,8 +53,12 @@ export const getInvoiceBalance = async (invoiceId) => {
   }, 0);
 };
 
-export const getClientStatement = async (clientFilter, { startDate, endDate, page = 1, limit = 20, freelancer }) => {
+export const getClientStatement = async (clientFilter, { startDate, endDate, page = 1, limit = 20, currency = 'INR', freelancer }) => {
   const query = { client: clientFilter, ...(freelancer ? { freelancer } : {}) };
+
+  const ids = await Invoice.distinct('_id', { ...query, currency });
+  if (currency === 'INR') ids.push(null); // Legacy standalone entries are in paise.
+  query.invoice = { $in: ids };
 
   if (startDate !== undefined || endDate !== undefined) {
     query.createdAt = {};

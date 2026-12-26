@@ -1,133 +1,170 @@
+import { useWorkspace } from '../../context/Workspace';
+import { DraftAssistant } from '../../components/DraftAssistant';
+import { currencies, selectedCurrency } from '../../utils/currency';
+import { GstForm } from '../../components/Gst';
+import { Templates } from './Templates';
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams, useOutletContext } from 'react-router-dom';
 import api from '../../api/client';
-import { formatMoney } from '../../utils/formatters';
+import { Branding, InvoicePreview } from './InvoicePreview';
 
 const EMPTY_ITEM = { description: '', quantity: 1, unitPrice: 0 };
+const initial = {
+  clientId: '', items: [EMPTY_ITEM], taxRate: 0, discountRate: 0, currency: 'INR', gst: null,
+  notes: '', terms: '', template: 'Indigo', frequency: 'none', dueDate: '', logo: '', signature: '',
+};
 
 export function InvoiceFormPage() {
   const { id } = useParams();
-  const isEdit = !!id;
-  const navigate = useNavigate();
+  const [search] = useSearchParams();
+  const copy = id ? null : search.get('copy');
+  const { can, scope, business, owner, shared } = useWorkspace();
+  if (!can('billing')) return <p>Invoice editing requires billing access.</p>;
+  const cacheKey = ['invoiceflow', scope, id || (copy ? 'copy-' + copy : 'new')].join(':');
+  return <Editor key={cacheKey} {...{ id, copy, cacheKey, business, shared }} user={{ ...owner, name: business.name || owner.name }}/>;
+}
 
-  const [clients, setClients] = useState([]);
-  const [form, setForm] = useState({
-    clientId: '',
-    items: [{ ...EMPTY_ITEM }],
-    taxRate: 0,
-    dueDate: '',
-    notes: '',
-  });
+function Editor({ id, copy, user, cacheKey, business, shared }) {
+  const navigate = useNavigate();
+  const { switchCurrency } = useOutletContext();
+  const isEdit = !!id;
+  const [clients, setClients] = useState(null);
+  const [form, setForm] = useState(null);
+  const [original, setOriginal] = useState(null);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
-    api.get('/clients').then(res => {
-      setClients(res.data.clients);
-      if (res.data.clients.length > 0 && !isEdit) {
-        setForm(f => ({ ...f, clientId: res.data.clients[0]._id }));
-      }
-    }).catch(err => setError(err.response?.data?.message || 'Failed to load clients'));
+    let active = true;
+    Promise.all([api.get('/clients'), id || copy ? api.get('/invoices/' + encodeURIComponent(id || copy)) : null])
+      .then(([list, response]) => {
+        if (!active) return;
+        const inv = response?.data.invoice;
+        if (id && inv.status !== 'DRAFT') throw Error('Only drafts can be edited.');
+        const base = { ...initial, currency: selectedCurrency() };
+        if (!inv) {
+          base.terms = business.terms || '';
+          if (Number.isInteger(business.days)) base.dueDate = new Date(Date.now() + business.days * 86400000).toISOString().slice(0, 10);
+        }
+        if (inv) {
+          for (const key of Object.keys(initial)) base[key] = inv[key] ?? initial[key];
+          base.clientId = inv.client?._id || inv.client;
+          base.number = id ? inv.number : '';
+          base.dueDate = id ? inv.dueDate.slice(0, 10) : '';
+          if (copy) base.frequency = 'none';
+        }
+        setClients(list.data.clients);
+        setOriginal(base);
+        let restored;
+        try { restored = JSON.parse((shared ? sessionStorage : localStorage).getItem(cacheKey)); } catch { /* unavailable */ }
+        setForm(restored || base);
+        if (restored) setNotice('Restored from this browser');
+      }).catch(err => active && setError(err.response?.data?.message || err.message));
+    return () => { active = false; };
+  }, [id, copy, cacheKey]);
 
-    if (isEdit) {
-      api.get(`/invoices/${id}`).then(res => {
-        const inv = res.data.invoice;
-        setForm({
-          clientId: inv.client?._id || inv.client,
-          items: inv.items.length ? inv.items : [{ ...EMPTY_ITEM }],
-          taxRate: inv.taxRate,
-          dueDate: new Date(inv.dueDate).toISOString().slice(0, 10),
-          notes: inv.notes || '',
-        });
-      }).catch(err => setError(err.response?.data?.message || 'Failed to load invoice'));
-    }
-  }, [id, isEdit]);
+  useEffect(() => {
+    if (!form || form === original) return;
+    try {
+      (shared ? sessionStorage : localStorage).setItem(cacheKey, JSON.stringify(form));
+      setNotice('Autosaved in this browser');
+    } catch { setNotice('Local autosave unavailable. Save manually.'); }
+  }, [form, original, cacheKey, shared]);
 
-  // Live preview (client-side only — the server recalculates the source of truth)
-  const preview = form.items.reduce((sum, it) =>
-    sum + Math.round((Number(it.quantity) || 0) * (Number(it.unitPrice) || 0) * 100), 0);
-  const taxPaise = Math.round((preview * (Number(form.taxRate) || 0)) / 100);
-  const totalPaise = preview + taxPaise;
+  function clearLocal() {
+    try { (shared ? sessionStorage : localStorage).removeItem(cacheKey); } catch { /* unavailable */ }
+  }
+  const change = patch => setForm(current => ({ ...current, ...patch }));
+  const set = key => e => change({ [key]: e.target.value });
+  const setItem = (index, key) => e => change({ items: form.items.map((item, i) => i === index
+    ? { ...item, [key]: key === 'description' ? e.target.value : Number(e.target.value) } : item) });
+  const addItem = () => change({ items: [...form.items, { ...EMPTY_ITEM }] });
+  const removeItem = index => change({ items: form.items.filter((_, i) => i !== index) });
 
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-
-  const setItem = (i, k) => (e) => {
-    const items = [...form.items];
-    items[i] = { ...items[i], [k]: k === 'description' ? e.target.value : Number(e.target.value) };
-    setForm({ ...form, items });
-  };
-
-  const addItem = () => setForm({ ...form, items: [...form.items, { ...EMPTY_ITEM }] });
-  const removeItem = (i) =>
-    setForm({ ...form, items: form.items.length > 1 ? form.items.filter((_, x) => x !== i) : form.items });
-
-  const handleSubmit = async (e) => {
+  async function handleSubmit(e) {
     e.preventDefault();
-    setError('');
     setBusy(true);
     try {
-      const payload = {
-        clientId: form.clientId,
-        items: form.items,
-        taxRate: Number(form.taxRate),
-        dueDate: new Date(form.dueDate).toISOString(),
-        notes: form.notes,
-      };
-      if (isEdit) {
-        await api.put(`/invoices/${id}`, payload);
-        navigate(`/freelancer/invoices/${id}`);
-      } else {
-        const res = await api.post('/invoices', payload);
-        navigate(`/freelancer/invoices/${res.data.invoice._id}`);
-      }
+      const payload = { ...form, discountRate: Number(form.discountRate), taxRate: Number(form.taxRate) };
+      const res = id ? await api.put('/invoices/' + id, payload) : await api.post('/invoices', payload);
+      clearLocal();
+      switchCurrency(form.currency);
+      navigate('/freelancer/invoices/' + res.data.invoice._id, {
+        replace: true, state: { message: id ? 'Draft updated' : 'Draft created' },
+      });
     } catch (err) {
       setError(err.response?.data?.message || 'Save failed');
       setBusy(false);
     }
-  };
+  }
 
-  if (clients.length === 0 && !error) return <div className="empty">Add a client first — invoices need a client.</div>;
+  if (!clients) return error
+    ? <div className="error-text" role="alert">{error}</div>
+    : <div className="skeleton" role="status">Loading clients…</div>;
+  if (!clients.length) return <div className="empty">
+    Add a client before creating your first invoice. <Link to="/freelancer/clients?add=1">Add client</Link>
+  </div>;
 
   return (
     <div>
-      <h1>{isEdit ? 'Edit draft invoice' : 'New invoice'}</h1>
-      {error && <div className="error-text">{error}</div>}
+      <h1>{isEdit ? 'Edit draft invoice' : copy ? 'Duplicate invoice' : 'New invoice'}</h1>
+      {error && <div className="error-text" role="alert">{error}</div>}
 
+      <div className="editor">
       <form onSubmit={handleSubmit}>
+        <div className="save-note">
+          <span role="status">{notice || 'Changes autosave in this browser'}</span>
+          {notice && <button type="button" className="secondary" onClick={() => {
+            if (confirm('Discard unsaved changes?')) { clearLocal(); setForm(original); setNotice(''); }
+          }}>Discard changes</button>}
+        </div>
+        <fieldset disabled={busy || uploading}>
+        <Templates key={form.currency} form={form} change={change}/>
         <div className="card">
           <div className="form-row">
             <div>
-              <label>Client *</label>
-              <select value={form.clientId} onChange={set('clientId')} required>
+              <label htmlFor="client">Client *</label>
+              <select id="client" value={form.clientId} onChange={set('clientId')} required>
                 <option value="">Select client…</option>
                 {clients.map(c => <option key={c._id} value={c._id}>{c.name} ({c.email})</option>)}
               </select>
             </div>
             <div>
-              <label>Due date *</label>
-              <input type="date" value={form.dueDate} onChange={set('dueDate')} required />
+              <label htmlFor="duedate">Due date *</label>
+              <input id="duedate" type="date" value={form.dueDate} onChange={set('dueDate')} required />
             </div>
           </div>
         </div>
 
         <div className="card">
+          <label>Invoice currency
+            <select value={form.currency} onChange={e => change({ currency: e.target.value, gst: null })}>
+              {currencies.map(c => <option key={c}>{c}</option>)}
+            </select>
+          </label>
+          <p className="muted">Amounts stay unchanged when switching currency. No exchange rate is applied.</p>
+        </div>
+        <div className="card">
           <h2>Line items</h2>
           {form.items.map((item, i) => (
-            <div key={i} className="form-row" style={{ alignItems: 'flex-end', marginBottom: '0.75rem' }}>
+            <div key={i} className="item-line" style={{ alignItems: 'flex-end', marginBottom: '0.75rem' }}>
               <div style={{ flex: 3 }}>
-                <label>Description</label>
-                <input value={item.description} onChange={setItem(i, 'description')} required />
+                <DraftAssistant kind="item" value={item.description} apply={text => change({ items: form.items.map((row,j) => j === i ? { ...row, description: text } : row) })}/>
+                <label htmlFor={`description-${i}`}>Description</label>
+                <input id={`description-${i}`} value={item.description} onChange={setItem(i, 'description')} required />
               </div>
               <div style={{ flex: 1 }}>
-                <label>Qty</label>
-                <input type="number" min="0.01" step="0.01" value={item.quantity} onChange={setItem(i, 'quantity')} required />
+                <label htmlFor={`qty-${i}`}>Qty</label>
+                <input id={`qty-${i}`} type="number" min="0.01" step="0.01" value={item.quantity} onChange={setItem(i, 'quantity')} required />
               </div>
               <div style={{ flex: 1.5 }}>
-                <label>Unit price (₹)</label>
-                <input type="number" min="0" step="0.01" value={item.unitPrice} onChange={setItem(i, 'unitPrice')} required />
+                <label htmlFor={`unitprice-${i}`}>Unit price ({form.currency})</label>
+                <input id={`unitprice-${i}`} type="number" min="0" step="0.01" value={item.unitPrice} onChange={setItem(i, 'unitPrice')} required />
               </div>
               <div style={{ flex: 'none' }}>
-                <button type="button" className="secondary" onClick={() => removeItem(i)} disabled={form.items.length === 1}>✕</button>
+                <button type="button" className="secondary" aria-label={`Remove item ${i + 1}`} onClick={() => removeItem(i)} disabled={form.items.length === 1}>✕</button>
               </div>
             </div>
           ))}
@@ -137,28 +174,36 @@ export function InvoiceFormPage() {
         <div className="card">
           <div className="form-row">
             <div>
-              <label>Tax rate (%)</label>
-              <input type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={set('taxRate')} />
+              <label htmlFor="taxrate">Tax rate (%)</label>
+              <input id="taxrate" type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={set('taxRate')} />
             </div>
             <div>
-              <label>Notes</label>
-              <input value={form.notes} onChange={set('notes')} placeholder="Optional notes" />
+              <label htmlFor="discount">Discount (%)</label>
+              <input id="discount" type="number" min="0" max="100" step="0.01" value={form.discountRate} onChange={set('discountRate')}/>
             </div>
           </div>
-          <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '1rem 0' }} />
-          <div style={{ textAlign: 'right' }}>
-            <div className="muted">Subtotal: {formatMoney(preview)}</div>
-            <div className="muted">Tax: {formatMoney(taxPaise)}</div>
-            <div style={{ fontSize: '1.2rem', fontWeight: 700 }}>Total: {formatMoney(totalPaise)}</div>
-            <div className="muted" style={{ fontSize: '0.8rem' }}>Preview only — the server calculates the final amounts.</div>
-          </div>
+          <label htmlFor="terms">Payment terms</label>
+          <input id="terms" value={form.terms} maxLength={500} onChange={set('terms')} placeholder="e.g. Bank transfer within 14 days"/>
+          <label htmlFor="notes">Notes</label>
+          <textarea id="notes" value={form.notes} onChange={set('notes')} placeholder="Optional notes"/>
+          <label htmlFor="frequency">Repeat after sending</label>
+          <select id="frequency" value={form.frequency} onChange={set('frequency')}>
+            <option value="none">One time</option>
+            <option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option>
+          </select>
+          {form.frequency !== 'none' && <p className="muted">Each cycle creates a draft with the same payment window. Review and send it manually.</p>}
         </div>
-
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <button type="submit" disabled={busy}>{busy ? 'Saving…' : isEdit ? 'Save changes' : 'Create draft'}</button>
+        <GstForm form={form} change={change}/>
+        <Branding {...{ form, change, setError, setUploading }}/>
+        {error && <p className="error-text">{error}</p>}
+        <div className="actions">
+          <button type="submit">{busy ? 'Saving…' : isEdit ? 'Save changes' : 'Create draft'}</button>
           <button type="button" className="secondary" onClick={() => navigate(-1)}>Cancel</button>
         </div>
+        </fieldset>
       </form>
+      <InvoicePreview form={form} user={user} client={clients.find(c => c._id === form.clientId)}/>
+      </div>
     </div>
   );
 }

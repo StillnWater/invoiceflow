@@ -12,10 +12,14 @@
     "test:invoice-filters": "npm run build && node --test tests/invoice-filters.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
     "axios": "^1.7.7",
+    "fflate": "^0.8.4",
+    "lucide-react": "^1.96.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "7.18.8"
+    "react-router-dom": "7.18.8",
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.2.0",

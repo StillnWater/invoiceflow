@@ -1,3 +1,4 @@
+import { selectedCurrency } from '../utils/currency';
 import axios from 'axios';
 
 const api = axios.create({
@@ -7,6 +8,11 @@ const api = axios.create({
 
 // Request interceptor
 api.interceptors.request.use((config) => {
+  if (config.method === 'get' || config.url.startsWith('/finance/')) {
+    config.headers['X-Currency'] = selectedCurrency();
+  }
+  const owner = sessionStorage.getItem('invoiceflow-owner');
+  if (owner && !config.url.startsWith('/auth/')) config.headers['X-Workspace'] = owner;
   return config;
 });
 

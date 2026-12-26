@@ -188,3 +188,45 @@ Bug reports, reproducible examples, tests, and focused improvements are welcome.
 ## License
 
 InvoiceFlow is released under the [MIT License](LICENSE). Third-party dependencies retain their own licenses.
+
+## Invoice management
+
+- In **Invoices**, search by client name or invoice number. Filters use inclusive UTC issue dates and invoice totals in rupees. Select rows on the current page to export CSV or a ZIP of PDFs. Changing pages or filters clears the selection.
+- **Duplicate** starts a separate draft with a blank due date and no schedule. **My templates** stores reusable line items, rates, terms and branding. Uploaded PNG and JPEG images are resized on a white background for the PDF.
+- Unsubmitted changes and named templates are stored in the current browser profile under the account ID. They can include signatures and persist after logout. Use a private device. **Discard changes** removes the current recovery copy. **Create draft** or **Save changes** saves the invoice on the server.
+- The server rounds each line in paise, subtracts the percentage discount and applies tax to the discounted subtotal. Payment terms are printed instructions. The due date controls reminders.
+- Weekly, monthly and yearly schedules start on first send. The server checks at startup and every minute, catching up one missed period per schedule per check. Months with fewer days use the last day and return to the original day when available. Each occurrence creates a draft with a fresh number and the original issue-to-due interval. Review and send each draft manually. Use **Active schedules** to open the original and stop future drafts. Voiding the original also stops the schedule.
+
+## Clients and payments
+
+Open **Payments** to search by invoice, method, reference or client and filter by payment status. Select a client name to see their contact information, invoice balances, monthly revenue, payments and statement. Both parties can download PDF receipts for completed payments. Reversed payments have no downloadable receipt.
+
+The client portal offers **Outstanding** and **Overdue** filters. Open an invoice to see its remaining balance, payment instructions and timeline. The amount in a downloaded PDF is a snapshot. Check the portal before paying.
+
+### Optional configuration
+
+Configure these values in the local backend/.env and restart the backend. Leave them blank for the offline demo. Never commit credentials or put them in frontend variables.
+
+- **Email** uses the existing Gmail transport with EMAIL_USER and EMAIL_PASS. Configuring it also enables the existing invoice email on send. On an open invoice, select **Enable reminders** to opt in. The backend checks at startup and every 15 minutes. It sends at most one reminder per stage, starting three days before the due date, on the date, one day later and seven days later (UTC). If a stage was missed, only the current stage is eligible. Paid and void invoices, archived clients and suspended freelancers are skipped. New recurring drafts require separate opt-in.
+- **Merchant** uses PAYMENT_FREELANCER_ID, the MongoDB User ID of the freelancer who owns the configured payment accounts. This installation supports one configured merchant. Other freelancers can still record payments manually.
+- **UPI** uses UPI_ID for that freelancer's verified payment address. Open INR invoices show a QR code in the portal and PDF. Confirm the transfer independently before recording a manual UPI payment.
+- **Razorpay** uses RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET. Start with test credentials and automatic capture. Configure payment.captured delivery to the public HTTPS endpoint at /api/razorpay/webhook and set the matching RAZORPAY_WEBHOOK_SECRET separately. See [Standard Checkout](https://razorpay.com/docs/payments/payment-gateway/web-integration/standard/integration-steps/) and [webhook validation](https://razorpay.com/docs/webhooks/validate-test/). Checkout uses the full remaining INR balance. The server checks order ownership, signatures, capture status, currency and amount before posting a payment. Signed webhooks allow confirmation if the checkout window closes. A provider payment ID is recorded only once.
+- **Reconciliation** remains manual for refunds, disputes and captured amounts that exceed a changed balance. Check Razorpay before retrying an unconfirmed payment. A ledger reversal does not issue a gateway refund. Use test mode until you have reviewed reconciliation, webhook delivery, database durability and deployment security.
+
+## Expenses and financial reports
+
+- Choose a currency in the header. INR, USD, EUR, GBP, CAD, AUD, SGD and AED are kept separate in lists, totals and reports. No exchange rates are applied. Amounts are stored in hundredths of the invoice currency. The selected currency is saved per browser tab. Invoice detail pages always show the invoice's currency.
+- Use Expenses to record purchases already paid. Filter by month, category or vendor, download the filtered CSV, and attach one PDF, JPEG or PNG up to 3 MB per expense. Removing an expense also removes its attachment.
+- Reports uses UTC calendar months and years. The management profit estimate uses posted invoice charges excluding billed tax, less void reversals and expenses on their paid date. Collections include invoice tax and subtract payment reversals. Backdating a payment does not change its ledger posting date.
+- Receivables ageing and the forecast always use current balances. The forecast groups unpaid amounts due in the next 90 days into three 30-day windows starting today. It assumes timely collection and spending at the rate of the last 90 complete days. It excludes overdue invoices, drafts, future recurring invoices and opening bank balances. Use Export CSV for the figures or Print / PDF for a printable report.
+- The INR editor offers GST fields for a single HSN/SAC classification and rate, with either CGST plus SGST or IGST. Entries are format checked only. Confirm tax treatment and invoice details before sending. Reverse charge, multiple tax rates, e-invoicing and return filing are outside this feature. See [CBIC invoice rules](https://cbic-gst.gov.in/gst-invoice-rules.html).
+
+## Workspace features
+
+- Open **Search** or press Ctrl+K / Command+K. Results are limited to the current role and workspace. Search pages, invoice numbers, descriptions and payment references. Freelancers can also find clients and expense vendors. Admins can search users.
+- Open the bell to refresh recent events and mark them read. The dashboard **Customize** button saves visible widgets per person and workspace.
+- Open the gear for your business name, address, phone, currency and payment defaults. New drafts snapshot business contact details. A new original invoice uses the selected currency and profile defaults. Previously saved drafts keep their own details.
+- Under **Team access**, add another existing freelancer by account email. Access takes effect immediately without an email invitation. Every member can read all workspace records and download attachments. Billing, client management, payments and expense changes require separate grants. Only the owner can manage access or edit the profile. Members can reload to see the workspace picker. Revocation blocks further requests, but cannot recall downloaded files, local templates or previously viewed data.
+- The admin **Audit history** shows the last 100 authenticated write requests and 24-hour activity counts, including denied actions. It records the actor, workspace, route, response status and time. It excludes draft suggestions, request bodies, reads, unauthenticated attempts and background jobs. This is an operational activity log, not a tamper-proof compliance archive.
+- **Suggest description** in the editor and **Draft reminder** on an open invoice generate editable text. Without a model, the assistant ranks prior descriptions in this workspace and offers templates. For generative drafting, run Ollama on the backend host, set OLLAMA_MODEL to an installed local model in backend/.env, and restart the API. The server sends the context to the [Ollama generate endpoint](https://docs.ollama.com/api/generate) on 127.0.0.1:11434. Review before applying or copying. Drafting never sends email.
+- For installation, serve the frontend production build over HTTPS or localhost and route /api to the backend. Use the browser's install option where supported. The production service worker caches only public icons, the manifest and reconnect page. Financial records require a connection. The draft editor and templates retain their own browser storage as described above.

@@ -18,7 +18,7 @@ export const getClientStatementController = async (req, res, next) => {
 
     const statement = await getClientStatement(
       client._id,
-      { startDate, endDate, page, limit, freelancer: req.user._id }
+      { startDate, endDate, page, limit, currency: req.currency, freelancer: req.user._id }
     );
 
     res.json({
