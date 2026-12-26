@@ -109,12 +109,30 @@ export const getClientStatement = async (clientFilter, { startDate, endDate, pag
     else if (parsedEndDate) query.createdAt.$lte = parsedEndDate;
   }
 
-  const [entries, total] = await Promise.all([
+  // Count and balance the same filtered period, independently of the requested page.
+  const [entries, totals] = await Promise.all([
     LedgerEntry.find(query)
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * limit)
       .limit(limit),
-    LedgerEntry.countDocuments(query),
+    LedgerEntry.aggregate([
+      { $match: query },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          balance: {
+            $sum: {
+              $cond: [
+                { $eq: ['$direction', 'DEBIT'] },
+                '$amount',
+                { $multiply: ['$amount', -1] },
+              ],
+            },
+          },
+        },
+      },
+    ]),
   ]);
 
   // Compute the balance accumulated by all entries OLDER than this page,
@@ -149,5 +167,11 @@ export const getClientStatement = async (clientFilter, { startDate, endDate, pag
     runningBalance: balances.get(String(e._id)),
   }));
 
-  return { entries: entriesWithBalance, total, closingBalance: balance };
+  const { total = 0, balance: closingBalance = 0 } = totals[0] ?? {};
+  return {
+    entries: entriesWithBalance,
+    total,
+    pages: Math.ceil(total / limit),
+    closingBalance,
+  };
 };
