@@ -184,4 +184,97 @@ describe('Client Statement', () => {
       .set('Cookie', `token=${freelancerToken}`)
       .expect(400);
   });
+
+  it('paginates a period deterministically with a stable closing balance', async () => {
+    const { LedgerEntry } = await import('../src/models/ledger.model.js');
+    const pagedClient = await Client.create({
+      freelancer: freelancerId,
+      name: 'Paged Client',
+      email: 'paged@test.com',
+    });
+    const otherClient = await Client.create({
+      freelancer: freelancerId,
+      name: 'Other Scoped Client',
+      email: 'other-scoped@test.com',
+    });
+    const statementTime = new Date('2026-02-01T12:00:00.000Z');
+    const expectedBalanceById = new Map();
+    const periodEntries = [];
+    let expectedClosingBalance = 0;
+
+    for (let index = 1; index <= 25; index += 1) {
+      const direction = index % 2 ? 'DEBIT' : 'CREDIT';
+      const entry = await LedgerEntry.create({
+        freelancer: freelancerId,
+        client: pagedClient._id,
+        type: direction === 'DEBIT' ? 'CHARGE' : 'PAYMENT',
+        amount: index,
+        direction,
+        memo: `page-entry-${index}`,
+        createdAt: statementTime,
+      });
+      expectedClosingBalance += direction === 'DEBIT' ? index : -index;
+      expectedBalanceById.set(String(entry._id), expectedClosingBalance);
+      periodEntries.push(entry);
+    }
+
+    await LedgerEntry.create({
+      freelancer: freelancerId,
+      client: pagedClient._id,
+      type: 'CHARGE',
+      amount: 1000,
+      direction: 'DEBIT',
+      memo: 'outside-period',
+      createdAt: new Date('2026-02-02T00:00:00.000Z'),
+    });
+    await LedgerEntry.create({
+      freelancer: freelancerId,
+      client: otherClient._id,
+      type: 'CHARGE',
+      amount: 2000,
+      direction: 'DEBIT',
+      memo: 'other-client',
+      createdAt: statementTime,
+    });
+
+    const query = 'startDate=2026-02-01&endDate=2026-02-01&limit=20';
+    const firstPage = await request(app)
+      .get(`/api/clients/${pagedClient._id}/statement?${query}&page=1`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(200);
+    const secondPage = await request(app)
+      .get(`/api/clients/${pagedClient._id}/statement?${query}&page=2`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(200);
+    const emptyPage = await request(app)
+      .get(`/api/clients/${pagedClient._id}/statement?${query}&page=3`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(200);
+
+    for (const page of [firstPage, secondPage, emptyPage]) {
+      assert.strictEqual(page.body.total, 25);
+      assert.strictEqual(page.body.pages, 2);
+      assert.strictEqual(page.body.closingBalance, expectedClosingBalance);
+    }
+    assert.strictEqual(firstPage.body.entries.length, 20);
+    assert.strictEqual(secondPage.body.entries.length, 5);
+    assert.deepStrictEqual(emptyPage.body.entries, []);
+    const allEntries = [...firstPage.body.entries, ...secondPage.body.entries];
+    assert.deepStrictEqual(
+      allEntries.map((entry) => entry._id),
+      periodEntries.slice().reverse().map((entry) => String(entry._id))
+    );
+    for (const entry of allEntries) {
+      assert.strictEqual(entry.runningBalance, expectedBalanceById.get(entry._id));
+    }
+
+    const emptyPeriod = await request(app)
+      .get(`/api/clients/${pagedClient._id}/statement?startDate=2026-02-03&endDate=2026-02-03&limit=20`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(200);
+    assert.deepStrictEqual(emptyPeriod.body.entries, []);
+    assert.strictEqual(emptyPeriod.body.total, 0);
+    assert.strictEqual(emptyPeriod.body.pages, 0);
+    assert.strictEqual(emptyPeriod.body.closingBalance, 0);
+  });
 });
