@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api/client';
 import { formatMoney, formatDate, statusLabel } from '../../utils/formatters';
@@ -7,26 +7,36 @@ import { StatusBadge } from '../../components/Modal';
 const STATUSES = ['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'VOID'];
 
 export function InvoicesPage() {
-  const [invoices, setInvoices] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [pages, setPages] = useState(1);
-  const [status, setStatus] = useState('');
-  const [error, setError] = useState('');
+  const [query, setQuery] = useState({ page: 1, status: '' });
+  const [result, setResult] = useState(null);
+  const { page, status } = query;
+  // Results belong to one specific request, even when a filter is revisited.
+  const current = result?.query === query ? result : null;
+  const { invoices = [], total = 0, pages = 1, error = '' } = current || {};
+  const loading = !current;
 
-  const load = useCallback(() => {
-    const params = new URLSearchParams({ page, limit: 10 });
-    if (status) params.set('status', status);
-    api.get(`/invoices?${params}`)
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const params = new URLSearchParams({ page: query.page, limit: 10 });
+    if (query.status) params.set('status', query.status);
+    api.get(`/invoices?${params}`, { signal: controller.signal })
       .then(res => {
-        setInvoices(res.data.invoices);
-        setTotal(res.data.total);
-        setPages(res.data.pages || 1);
+        if (active) setResult({
+          query,
+          invoices: res.data.invoices,
+          total: res.data.total,
+          pages: res.data.pages || 1,
+        });
       })
-      .catch(err => setError(err.response?.data?.message || 'Failed to load invoices'));
-  }, [page, status]);
-
-  useEffect(() => { load(); }, [load]);
+      .catch(err => {
+        if (active) setResult({ query, error: err.response?.data?.message || 'Failed to load invoices' });
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [query]);
 
   return (
     <div>
@@ -36,16 +46,18 @@ export function InvoicesPage() {
       </div>
 
       <div style={{ marginBottom: '1rem' }}>
-        <label style={{ display: 'inline-block', marginRight: '0.5rem', margin: 0 }}>Status:</label>
-        <select value={status} onChange={e => { setPage(1); setStatus(e.target.value); }} style={{ width: 'auto' }}>
+        <label htmlFor="invoice-status" style={{ display: 'inline-block', marginRight: '0.5rem', margin: 0 }}>Status:</label>
+        <select id="invoice-status" value={status} onChange={e => setQuery({ page: 1, status: e.target.value })} style={{ width: 'auto' }}>
           <option value="">All</option>
           {STATUSES.map(s => <option key={s} value={s}>{statusLabel(s)}</option>)}
         </select>
       </div>
 
-      {error && <div className="error-text">{error}</div>}
-
-      {invoices.length === 0 ? (
+      {loading ? (
+        <div className="empty" role="status">Loading invoices...</div>
+      ) : error ? (
+        <div className="error-text" role="alert">{error}</div>
+      ) : invoices.length === 0 ? (
         <div className="empty">No invoices found. Create your first invoice.</div>
       ) : (
         <div className="card">
@@ -74,9 +86,9 @@ export function InvoicesPage() {
 
       {pages > 1 && (
         <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', marginTop: '1rem' }}>
-          <button className="secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Prev</button>
+          <button className="secondary" disabled={page <= 1} onClick={() => setQuery(q => ({ ...q, page: Math.max(1, q.page - 1) }))}>← Prev</button>
           <span className="muted">Page {page} of {pages}</span>
-          <button className="secondary" disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Next →</button>
+          <button className="secondary" disabled={page >= pages} onClick={() => setQuery(q => ({ ...q, page: Math.min(pages, q.page + 1) }))}>Next →</button>
         </div>
       )}
     </div>

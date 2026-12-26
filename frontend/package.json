@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest",
-    "test:modal": "npm run build && node --test tests/modal-keyboard.mjs"
+    "test:modal": "npm run build && node --test tests/modal-keyboard.mjs",
+    "test:invoice-filters": "npm run build && node --test tests/invoice-filters.mjs"
   },
   "dependencies": {
     "axios": "^1.7.7",
