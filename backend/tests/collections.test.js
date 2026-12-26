@@ -1,4 +1,5 @@
-import { it, before, after } from 'node:test';
+import nodemailer from 'nodemailer';
+import { it, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -19,7 +20,10 @@ async function account(role, name) {
   const token = jwt.sign({ userId: user.id, role, tokenVersion: 0 }, process.env.JWT_SECRET);
   return { id: user.id, call: (method, path) => request(app)[method]('/api' + path).set('Authorization', 'Bearer ' + token) };
 }
+const receipts = [];
+const sendMail = mock.fn(async message => { receipts.push(message); });
 before(async () => {
+  mock.method(nodemailer, 'createTransport', () => ({ sendMail }));
   await mongoose.connect(process.env.TEST_MONGO_URI || 'mongodb://127.0.0.1:27017/invoiceflow_test');
   await mongoose.connection.dropDatabase();
   owner = await account('FREELANCER', 'Owner');
@@ -31,11 +35,24 @@ before(async () => {
   invoice = result.body.invoice._id;
   await owner.call('post', '/invoices/' + invoice + '/send').expect(200);
 });
-after(async () => { await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
+after(async () => { mock.restoreAll(); await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
 
 it('scopes receipts and client analytics, including a partial payment', async () => {
-  const result = await owner.call('post', '/invoices/' + invoice + '/payments')
-    .send({ amount: 5000, method: 'CASH', idempotencyKey: 'manual' }).expect(200);
+  Object.assign(process.env, { EMAIL_USER: 'sender@example.test', EMAIL_PASS: 'mock' });
+  const pay = amount => owner.call('post', '/invoices/' + invoice + '/payments')
+    .send({ amount, method: 'CASH', idempotencyKey: 'manual' });
+  await pay(30000).expect(400);
+  assert.equal(receipts.length, 0);
+  const result = await pay(5000).expect(200);
+  await pay(5000).expect(200);
+  assert.equal(receipts.length, 1);
+  const [receipt] = receipts;
+  assert.equal(receipt.to, client.email);
+  assert.equal(receipt.subject, 'Payment received for invoice ' + (await Invoice.findById(invoice)).number);
+  assert.match(receipt.text, /INR 50\.00/);
+  assert.match(receipt.text, /Remaining balance: INR 200\.00/);
+  assert.ok(receipt.text.includes(result.body.payment._id));
+  Object.assign(process.env, { EMAIL_USER: '', EMAIL_PASS: '' });
   const path = '/payments/' + result.body.payment._id + '/receipt';
   await buyer.call('get', path).expect(200).expect('Content-Type', /pdf/);
   await owner.call('get', path).expect(200);
@@ -88,10 +105,36 @@ it('binds checkout to the client, validates capture and deduplicates signed call
   const event = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: payment } } });
   const notify = sig => request(app).post('/api/razorpay/webhook').type('json').set('x-razorpay-signature', sig).send(event);
   await notify('invalid').expect(400);
+  assert.equal(receipts.length, 1);
   await notify(createHmac('sha256', 'hook').update(event).digest('hex')).expect(200);
   await buyer.call('post', path + '/confirm').send(body).expect(200);
+  await notify(createHmac('sha256', 'hook').update(event).digest('hex')).expect(200);
+  assert.equal(receipts.length, 2);
+  assert.equal(receipts[1].to, client.email);
+  assert.match(receipts[1].text, /INR 200\.00/);
+  assert.match(receipts[1].text, /paid in full/);
+  assert.match(receipts[1].text, /RAZORPAY/);
   assert.equal(await Payment.countDocuments({ method: 'RAZORPAY' }), 1);
   assert.equal(await getInvoiceBalance(invoice), 0);
   assert.equal((await Invoice.findById(invoice)).status, 'PAID');
   assert.equal((await buyer.call('get', path)).body.options.qr, undefined);
+});
+
+it('keeps a successful payment when SMTP fails and skips delivery without credentials', async () => {
+  const result = await owner.call('post', '/invoices').send({ clientId: client.id,
+    items: [{ description: 'Support', quantity: 1, unitPrice: 100 }], dueDate: '2030-05-10' }).expect(201);
+  const id = result.body.invoice._id;
+  await owner.call('post', '/invoices/' + id + '/send').expect(200);
+  const pay = key => owner.call('post', '/invoices/' + id + '/payments')
+    .send({ amount: 5000, method: 'UPI', idempotencyKey: key }).expect(200);
+  const calls = sendMail.mock.callCount();
+  sendMail.mock.mockImplementationOnce(async () => { throw new Error('Simulated SMTP failure'); });
+  await pay('first');
+  await pay('first');
+  assert.equal(await getInvoiceBalance(id), 5000);
+  assert.equal(sendMail.mock.callCount(), calls + 1);
+  Object.assign(process.env, { EMAIL_USER: '', EMAIL_PASS: '' });
+  await pay('second');
+  assert.equal(await getInvoiceBalance(id), 0);
+  assert.equal(sendMail.mock.callCount(), calls + 1);
 });

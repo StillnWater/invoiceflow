@@ -1,3 +1,4 @@
+import { formatCurrency } from '../utils/money.js';
 import nodemailer from 'nodemailer';
 
 let transporter = null;
@@ -52,10 +53,19 @@ export const sendInvoiceEmail = async (invoice, client, freelancer) => {
   });
 };
 
-export const sendPaymentReceiptEmail = async (payment, invoice, client, freelancer) => {
+export const sendPaymentReceiptEmail = async (payment, invoice, client, balance) => {
+  const money = amount => formatCurrency(amount, invoice.currency);
   return sendEmail({
     to: client.email,
     subject: `Payment received for invoice ${invoice.number}`,
-    text: `Dear ${client.name},\n\nWe have received your payment for invoice ${invoice.number}.\n\nThank you.`,
+    text: [
+      `Dear ${client.name},`,
+      '',
+      `Thank you for your payment of ${money(payment.amount)} for invoice ${invoice.number}.`,
+      `Payment date: ${payment.paidOn.toISOString().slice(0, 10)}`,
+      `Method: ${payment.method.replaceAll('_', ' ')}`,
+      `Receipt ID: ${payment.id}`,
+      balance === 0 ? 'This invoice is paid in full.' : `Remaining balance: ${money(balance)}`,
+    ].join('\n'),
   });
 };
