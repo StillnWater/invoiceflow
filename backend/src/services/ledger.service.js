@@ -56,10 +56,57 @@ export const getInvoiceBalance = async (invoiceId) => {
 export const getClientStatement = async (clientFilter, { startDate, endDate, page = 1, limit = 20, freelancer }) => {
   const query = { client: clientFilter, ...(freelancer ? { freelancer } : {}) };
 
-  if (startDate || endDate) {
+  if (startDate !== undefined || endDate !== undefined) {
     query.createdAt = {};
-    if (startDate) query.createdAt.$gte = new Date(startDate);
-    if (endDate) query.createdAt.$lte = new Date(endDate);
+    const isDateOnly = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    const isZonedTimestamp = (value) =>
+      typeof value === 'string' &&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(value);
+    const parseDateFilter = (value) => {
+      if (value === undefined) return null;
+      if (!isDateOnly(value) && !isZonedTimestamp(value)) return new Date(NaN);
+      const parsed = new Date(value);
+      const calendarDate = value.slice(0, 10);
+      const calendarCheck = new Date(`${calendarDate}T00:00:00.000Z`);
+      if (
+        Number.isNaN(parsed.getTime()) ||
+        Number.isNaN(calendarCheck.getTime()) ||
+        calendarCheck.toISOString().slice(0, 10) !== calendarDate
+      ) return new Date(NaN);
+      return parsed;
+    };
+    const parsedStartDate = parseDateFilter(startDate);
+    const parsedEndDate = parseDateFilter(endDate);
+
+    if (
+      (parsedStartDate && Number.isNaN(parsedStartDate.getTime())) ||
+      (parsedEndDate && Number.isNaN(parsedEndDate.getTime()))
+    ) {
+      const error = new Error('Invalid date range');
+      error.status = 400;
+      throw error;
+    }
+
+    let exclusiveEndDate = null;
+    if (parsedEndDate && isDateOnly(endDate)) {
+      // Date-only filters are interpreted in UTC; include the full end day.
+      exclusiveEndDate = new Date(parsedEndDate);
+      exclusiveEndDate.setUTCDate(exclusiveEndDate.getUTCDate() + 1);
+    }
+
+    if (
+      parsedStartDate &&
+      parsedEndDate &&
+      parsedStartDate >= (exclusiveEndDate || new Date(parsedEndDate.getTime() + 1))
+    ) {
+      const error = new Error('Invalid date range');
+      error.status = 400;
+      throw error;
+    }
+
+    if (parsedStartDate) query.createdAt.$gte = parsedStartDate;
+    if (exclusiveEndDate) query.createdAt.$lt = exclusiveEndDate;
+    else if (parsedEndDate) query.createdAt.$lte = parsedEndDate;
   }
 
   const [entries, total] = await Promise.all([

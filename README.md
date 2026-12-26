@@ -114,7 +114,7 @@ All routes are prefixed `/api`. Auth uses the HttpOnly `token` cookie (or `Autho
 | GET | `/clients` | list own (`?archived`) |
 | GET / PUT | `/clients/:id` | details / update |
 | PATCH | `/clients/:id/archive` | archive/unarchive `{archived}` |
-| GET | `/clients/:id/statement` | paginated ledger statement `?startDate&endDate&page&limit`, running balance per entry |
+| GET | `/clients/:id/statement` | paginated ledger statement `?startDate&endDate&page&limit`, running balance per entry; date-only filters are UTC calendar days and include the full end date |
 
 ### Freelancer — Invoices & payments
 | Method | Path | Purpose |
