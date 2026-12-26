@@ -9,8 +9,9 @@ const responses = {
   '/api/auth/me': { user: { role: 'FREELANCER', name: 'Example' } },
   '/api/clients': { clients: [client] },
   '/api/invoices/sample': {
-    invoice: { _id: 'sample', number: 'TEST', status: 'SENT', items: [], client },
-    ledgerEntries: [], payments: [],
+    invoice: { _id: 'sample', number: 'TEST', status: 'SENT', total: 10000, items: [], client },
+    ledgerEntries: [{ _id: 'charge', type: 'CHARGE', direction: 'DEBIT', amount: 10000 }],
+    payments: [],
   },
 };
 
@@ -46,7 +47,8 @@ async function openDialog(t, path, name) {
 }
 
 async function assertFocused(locator) {
-  assert.ok(await locator.evaluate(el => el === document.activeElement), 'Expected focus on ' + locator);
+  const actual = await locator.evaluate(el => el === document.activeElement ? null : document.activeElement.tagName);
+  assert.equal(actual, null, 'Expected focus on ' + locator + ', got ' + actual);
 }
 
 for (const [path, name] of [
@@ -112,3 +114,53 @@ test('the confirmation after Add client returns focus to the original opener', a
   await dialog.waitFor({ state: 'detached' });
   await assertFocused(opener);
 });
+
+for (const [scenario, amount, moveFocus] of [
+  ['moves focus to main after full payment', 10000, false],
+  ['keeps focus on Download PDF after the user moves there', 10000, true],
+  ['keeps focus on Record payment after partial payment', 2500, false],
+]) {
+  test('delayed invoice refresh ' + scenario, async t => {
+    const { page, dialog, opener } = await openDialog(t, '/freelancer/invoices/sample', 'Record payment');
+    const url = 'https://invoiceflow.test/api/invoices/sample';
+    const { invoice, ledgerEntries } = responses['/api/invoices/sample'];
+    const status = amount === invoice.total ? 'PAID' : 'PARTIALLY_PAID';
+    const payment = { _id: 'payment', amount, method: 'UPI', status: 'COMPLETED' };
+    let submitted;
+    await page.route(url + '/payments', route => {
+      submitted = route.request();
+      return route.fulfill({ json: { payment, invoiceStatus: status, remainingBalance: invoice.total - amount } });
+    });
+
+    // Let the dialog close and restore focus before resolving the refresh.
+    const refresh = Promise.withResolvers();
+    await page.route(url, async route => {
+      await refresh.promise;
+      return route.fulfill({ json: {
+        invoice: { ...invoice, status }, payments: [payment],
+        ledgerEntries: [...ledgerEntries, { _id: 'credit', type: 'PAYMENT', direction: 'CREDIT', amount }],
+      } });
+    });
+    const download = page.getByRole('button', { name: 'Download PDF' });
+    const pending = page.waitForRequest(url);
+    try {
+      if (status === 'PARTIALLY_PAID') await dialog.getByRole('spinbutton').fill('25.00');
+      await dialog.getByRole('button', { name: 'Record payment' }).press('Enter');
+      assert.equal((await pending).method(), 'GET');
+      assert.equal(submitted.method(), 'POST');
+      assert.equal(submitted.postDataJSON().amount, amount);
+      await dialog.waitFor({ state: 'detached' });
+      await assertFocused(opener);
+      if (moveFocus) {
+        await page.keyboard.press('Shift+Tab');
+        await assertFocused(download);
+      }
+    } finally {
+      refresh.resolve();
+    }
+
+    await page.getByText(status.replace('_', ' '), { exact: true }).waitFor();
+    assert.equal(await opener.count(), status === 'PAID' ? 0 : 1);
+    await assertFocused(moveFocus ? download : status === 'PAID' ? page.getByRole('main') : opener);
+  });
+}

@@ -1,13 +1,23 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 
 export function ModalTrigger({ onClick, ...props }) {
+  const ref = useRef(null);
+
+  useLayoutEffect(() => {
+    const trigger = ref.current;
+    return () => {
+      // A delayed refresh can remove the opener after the dialog restores focus.
+      if (document.activeElement === trigger) trigger.closest('main')?.focus();
+    };
+  }, []);
+
   const open = event => {
     // WebKit doesn't focus a clicked button. Give showModal() a return target.
     event.currentTarget.focus();
     onClick(event);
   };
 
-  return <button type="button" aria-haspopup="dialog" {...props} onClick={open} />;
+  return <button ref={ref} type="button" aria-haspopup="dialog" {...props} onClick={open} />;
 }
 
 function tabStops(dialog) {
