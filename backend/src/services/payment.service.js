@@ -1,3 +1,4 @@
+import { sendPaymentReceiptEmail } from './email.service.js';
 import { Invoice } from '../models/invoice.model.js';
 import { Payment } from '../models/payment.model.js';
 import { Client } from '../models/client.model.js';
@@ -55,6 +56,12 @@ export async function applyPayment({ freelancer, invoiceId, amount, method, refe
     const balance = await getInvoiceBalance(invoice._id);
     invoice.status = balance === 0 ? 'PAID' : 'PARTIALLY_PAID';
     await invoice.save();
+
+    // Only new payments reach this point. SMTP must not hold the invoice lock.
+    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      void sendPaymentReceiptEmail(payment, invoice, client, balance)
+        .catch(() => console.error('[email] Could not prepare payment receipt'));
+    }
     return ({ message: 'Payment recorded successfully', payment, remainingBalance: balance, invoiceStatus: invoice.status });
   });
 }
