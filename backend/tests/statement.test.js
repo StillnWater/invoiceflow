@@ -175,5 +175,13 @@ describe('Client Statement', () => {
       .get(`/api/clients/${clientId}/statement?endDate=2026-12-25T12:00:00`)
       .set('Cookie', `token=${freelancerToken}`)
       .expect(400);
+    await request(app)
+      .get(`/api/clients/${clientId}/statement?endDate=2026-13-01`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(400);
+    await request(app)
+      .get(`/api/clients/${clientId}/statement?startDate=2026-01-32`)
+      .set('Cookie', `token=${freelancerToken}`)
+      .expect(400);
   });
 });

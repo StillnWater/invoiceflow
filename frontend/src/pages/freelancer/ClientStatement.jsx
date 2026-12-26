@@ -12,12 +12,20 @@ export function ClientStatementPage() {
   const [endDate, setEndDate] = useState('');
 
   useEffect(() => {
+    const controller = new AbortController();
     const params = new URLSearchParams({ page, limit: 20 });
     if (startDate) params.set('startDate', startDate);
     if (endDate) params.set('endDate', endDate);
-    api.get(`/clients/${id}/statement?${params}`)
+    setData(null);
+    setError('');
+    api.get(`/clients/${id}/statement?${params}`, { signal: controller.signal })
       .then(res => { setData(res.data); setError(''); })
-      .catch(err => setError(err.response?.data?.message || 'Failed to load statement'));
+      .catch(err => {
+        if (err.code === 'ERR_CANCELED' || err.name === 'CanceledError') return;
+        setData(null);
+        setError(err.response?.data?.message || 'Failed to load statement');
+      });
+    return () => controller.abort();
   }, [id, page, startDate, endDate]);
 
   return (

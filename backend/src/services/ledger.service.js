@@ -68,7 +68,11 @@ export const getClientStatement = async (clientFilter, { startDate, endDate, pag
       const parsed = new Date(value);
       const calendarDate = value.slice(0, 10);
       const calendarCheck = new Date(`${calendarDate}T00:00:00.000Z`);
-      if (calendarCheck.toISOString().slice(0, 10) !== calendarDate) return new Date(NaN);
+      if (
+        Number.isNaN(parsed.getTime()) ||
+        Number.isNaN(calendarCheck.getTime()) ||
+        calendarCheck.toISOString().slice(0, 10) !== calendarDate
+      ) return new Date(NaN);
       return parsed;
     };
     const parsedStartDate = parseDateFilter(startDate);
