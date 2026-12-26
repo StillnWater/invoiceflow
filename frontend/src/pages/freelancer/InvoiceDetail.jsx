@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import api from '../../api/client';
 import { formatMoney, formatDate, toPaise, lineAmountPaise } from '../../utils/formatters';
 import { ledgerBalance } from '../../utils/ledger';
-import { Modal, StatusBadge, Toast } from '../../components/Modal';
+import { Modal, ModalTrigger, StatusBadge, Toast } from '../../components/Modal';
 
 const METHODS = ['CASH', 'BANK_TRANSFER', 'UPI', 'CARD', 'OTHER'];
 
@@ -88,7 +88,7 @@ export function InvoiceDetailPage() {
             <button className="danger" onClick={del}>Delete</button>
           </>}
           {['SENT', 'PARTIALLY_PAID'].includes(invoice.status) && <>
-            <button onClick={() => setShowPay(true)}>Record payment</button>
+            <ModalTrigger onClick={() => setShowPay(true)}>Record payment</ModalTrigger>
             <button className="danger" onClick={voidInvoice}>Void</button>
           </>}
         </div>

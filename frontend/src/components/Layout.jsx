@@ -49,7 +49,7 @@ export function Layout() {
           ))}
         </nav>
       </aside>
-      <main className="main">
+      <main className="main" tabIndex={-1}>
         <header className="app-topbar">
           <button
             className="secondary theme-toggle"

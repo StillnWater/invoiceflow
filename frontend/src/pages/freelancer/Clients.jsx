@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api/client';
-import { Modal, Toast } from '../../components/Modal';
+import { Modal, ModalTrigger, Toast } from '../../components/Modal';
 
 const EMPTY_FORM = { name: '', email: '', company: '', address: '', phone: '', createLogin: false };
 
@@ -77,7 +77,7 @@ export function ClientsPage() {
             <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} style={{ width: 'auto' }} />
             {' '}Show archived
           </label>
-          <button onClick={openAdd}>Add client</button>
+          <ModalTrigger onClick={openAdd}>Add client</ModalTrigger>
         </div>
       </div>
 
@@ -98,7 +98,7 @@ export function ClientsPage() {
                   <td>{c.user ? '✓' : '—'}</td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <Link to={`/freelancer/clients/${c._id}/statement`}>Statement</Link>{' | '}
-                    <button className="secondary" style={{ padding: '0.2rem 0.6rem' }} onClick={() => openEdit(c)}>Edit</button>{' '}
+                    <ModalTrigger className="secondary" style={{ padding: '0.2rem 0.6rem' }} onClick={() => openEdit(c)}>Edit</ModalTrigger>{' '}
                     <button className="secondary" style={{ padding: '0.2rem 0.6rem' }} onClick={() => toggleArchive(c)}>
                       {c.archived ? 'Unarchive' : 'Archive'}
                     </button>
