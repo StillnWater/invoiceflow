@@ -1,5 +1,5 @@
 import PDFDocument from 'pdfkit';
-import { fromPaise } from '../utils/money.js';
+import { fromPaise, toPaise } from '../utils/money.js';
 
 export const generateInvoicePdf = async (invoice, payments, freelancer) => {
   const doc = new PDFDocument({ margin: 50, size: 'A4' });
@@ -57,11 +57,12 @@ export const generateInvoicePdf = async (invoice, payments, freelancer) => {
   let y = tableTop + 25;
   doc.fillColor('#111827');
   for (const item of invoice.items) {
-    const amount = Math.round(item.quantity * item.unitPrice);
+    const unitPricePaise = toPaise(item.unitPrice);
+    const amount = Math.round(item.quantity * unitPricePaise);
     doc.fontSize(10)
       .text(item.description, 50, y, { width: 260, ellipsis: true })
       .text(String(item.quantity), 320, y, { width: 50, align: 'right' })
-      .text(fmt(item.unitPrice), 380, y, { width: 80, align: 'right' })
+      .text(fmt(unitPricePaise), 380, y, { width: 80, align: 'right' })
       .text(fmt(amount), 480, y, { width: 65, align: 'right' });
     y += 20;
   }
