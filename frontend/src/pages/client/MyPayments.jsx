@@ -1,3 +1,4 @@
+import { Receipt } from '../../components/InvoiceActivity';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { loadClientPayments } from '../../api/clientPayments';
@@ -23,7 +24,7 @@ export function MyPaymentsPage() {
     return (
       <div>
         <h1>My payments</h1>
-        {error ? <div className="error-text" role="alert">{error}</div> : <div className="muted">Loading payments…</div>}
+        {error ? <div className="error-text" role="alert">{error}</div> : <div className="skeleton" role="status">Loading payments…</div>}
       </div>
     );
   }
@@ -46,13 +47,15 @@ export function MyPaymentsPage() {
       ) : (
         <div className="card">
           <table>
-            <thead><tr><th>Date</th><th>Method</th><th className="num">Amount</th></tr></thead>
+            <thead><tr><th>Invoice</th><th>Date</th><th>Method</th><th className="num">Amount</th><th>Receipt</th></tr></thead>
             <tbody>
               {payments.map(p => (
                 <tr key={p._id}>
-                  <td>{formatDate(p.paidOn)}</td>
-                  <td>{p.method.replace('_', ' ')}</td>
-                  <td className="num">{formatMoney(p.amount)}</td>
+                  <td data-label="Invoice"><Link to={'/client/invoices/' + p.invoice}>View invoice</Link></td>
+                  <td data-label="Date">{formatDate(p.paidOn)}</td>
+                  <td data-label="Method">{p.method.replace('_', ' ')}</td>
+                  <td data-label="Amount" className="num">{formatMoney(p.amount)}</td>
+                  <td data-label="Receipt"><Receipt payment={p}/></td>
                 </tr>
               ))}
             </tbody>

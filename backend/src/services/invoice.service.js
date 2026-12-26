@@ -1,3 +1,5 @@
+import { gstSettings, currencyCode } from '../utils/finance.js';
+import { Business } from '../models/workspace.model.js';
 import { Invoice } from '../models/invoice.model.js';
 import { Client } from '../models/client.model.js';
 import { Counter } from '../models/counter.model.js';
@@ -14,15 +16,36 @@ export const getNextInvoiceNumber = async (freelancerId) => {
   return `INV-${paddedSeq}`;
 };
 
-export const calculateTotals = (items, taxRate = 0) => {
+export function invoiceOptions(data, existing = {}) {
+  const currency = currencyCode(data.currency === undefined ? existing.currency : data.currency);
+  const options = { currency, gst: gstSettings(data.gst === undefined ? existing.gst : data.gst, currency) };
+  for (const key of ['terms', 'template', 'logo', 'signature', 'frequency']) {
+    const value = data[key] === undefined ? existing[key] : data[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') throw validationError('Invalid ' + key);
+    if (['logo', 'signature'].includes(key) && value &&
+        (value.length > 180000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(value))) {
+      throw validationError('Invalid or oversized ' + key);
+    }
+    options[key] = value;
+  }
+  return options;
+}
+
+export const calculateTotals = (items, taxRate = 0, discountRate = 0) => {
+  if (!Number.isFinite(discountRate) || discountRate < 0 || discountRate > 100) {
+    throw validationError('Discount must be between 0 and 100');
+  }
   let subtotal = 0;
   for (const item of items) {
     const unitPricePaise = toPaise(item.unitPrice);
     subtotal += Math.round(item.quantity * unitPricePaise);
   }
-  const taxAmount = Math.round((subtotal * taxRate) / 100);
-  const total = subtotal + taxAmount;
-  const totals = { subtotal, taxAmount, total };
+  const discountAmount = Math.round(subtotal * discountRate / 100);
+  const taxable = subtotal - discountAmount;
+  const taxAmount = Math.round(taxable * taxRate / 100);
+  const total = taxable + taxAmount;
+  const totals = { subtotal, discountAmount, taxAmount, total };
   validateTotals(totals);
   return totals;
 };
@@ -42,18 +65,21 @@ export const createDraftInvoice = async (freelancerId, data) => {
     throw new Error('Invoice must have at least one item');
   }
 
-  const { subtotal, taxAmount, total } = calculateTotals(items, taxRate);
+  const { discountRate = 0 } = data;
+  const totals = calculateTotals(items, taxRate, discountRate);
   const number = await getNextInvoiceNumber(freelancerId);
 
+  const business = await Business.findOne({ owner: freelancerId });
   const invoice = new Invoice({
+    seller: business ? { name: business.name, address: business.address, phone: business.phone } : undefined,
     freelancer: freelancerId,
     client: clientId,
     number,
     items,
-    subtotal,
+    ...invoiceOptions(data),
+    ...totals,
+    discountRate,
     taxRate,
-    taxAmount,
-    total,
     currency,
     dueDate,
     notes,

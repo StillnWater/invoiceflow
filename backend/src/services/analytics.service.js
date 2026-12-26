@@ -2,12 +2,14 @@ import { LedgerEntry } from '../models/ledger.model.js';
 import { Invoice } from '../models/invoice.model.js';
 import { Client } from '../models/client.model.js';
 
-export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => {
+export const getAnalyticsSummary = async (freelancerId, { months = 6, currency = 'INR' } = {}) => {
   const now = new Date();
-  const startDate = new Date(now.getFullYear(), now.getMonth() - months + 1, 1);
+
 
   // KPIs from ledger
-  const ledgerQuery = { freelancer: freelancerId };
+  const scope = { freelancer: freelancerId, currency };
+  const ids = await Invoice.distinct('_id', scope);
+  const ledgerQuery = { freelancer: freelancerId, invoice: { $in: ids } };
   const ledgerEntries = await LedgerEntry.find(ledgerQuery);
 
   let totalInvoiced = 0;
@@ -35,22 +37,33 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
   totalInvoiced = chargeTotal - reversalCredit;
   totalCollected = paymentTotal - reversalDebit;
 
-  // Overdue from invoices (only SENT/PARTIALLY_PAID with dueDate < now)
-  const overdueInvoices = await Invoice.find({
-    freelancer: freelancerId,
-    status: { $in: ['SENT', 'PARTIALLY_PAID'] },
-    dueDate: { $lt: now },
-  });
-
-  for (const inv of overdueInvoices) {
-    const balance = await getInvoiceBalanceForAnalytics(inv._id);
-    if (balance > 0) {
-      overdueAmount += balance;
-      overdueCount += 1;
-    }
+  const balances = new Map();
+  for (const entry of ledgerEntries) {
+    const key = String(entry.invoice);
+    balances.set(key, (balances.get(key) || 0) + (entry.direction === 'DEBIT' ? entry.amount : -entry.amount));
   }
 
-  invoiceCount = await Invoice.countDocuments({ freelancer: freelancerId, status: { $ne: 'DRAFT' } });
+  const [open, recentInvoices, recentPayments] = await Promise.all([
+    Invoice.find({ ...scope, status: { $in: ['SENT', 'PARTIALLY_PAID'] } })
+      .select('number client dueDate').populate('client', 'name').sort({ dueDate: 1 }).lean(),
+    Invoice.find(scope).sort({ createdAt: -1, _id: -1 }).limit(5)
+      .select('number client status total createdAt').populate('client', 'name').lean(),
+    LedgerEntry.find({ ...ledgerQuery, type: 'PAYMENT' }).sort({ createdAt: -1, _id: -1 })
+      .select('amount invoice client createdAt payment').populate('client', 'name')
+      .populate('invoice', 'number').populate('payment', 'status').limit(5).lean(),
+  ]);
+  const reminders = open.map(inv => ({
+    invoiceId: inv._id, number: inv.number, client: inv.client?._id, name: inv.client?.name,
+    dueDate: inv.dueDate.toISOString().slice(0, 10),
+    balance: balances.get(String(inv._id)) || 0,
+    daysOverdue: Math.floor((now - inv.dueDate) / 86400000),
+  })).filter(item => item.balance > 0);
+  const overdueDetail = reminders.filter(item => item.daysOverdue >= 0);
+  const upcomingInvoices = reminders.filter(item => item.daysOverdue < 0);
+  overdueAmount = overdueDetail.reduce((sum, item) => sum + item.balance, 0);
+  overdueCount = overdueDetail.length;
+
+  invoiceCount = await Invoice.countDocuments({ ...scope, status: { $ne: 'DRAFT' } });
 
   // Monthly revenue (last N months)
   const monthlyRevenue = [];
@@ -76,7 +89,7 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
 
   // Status breakdown
   const statusBreakdown = await Invoice.aggregate([
-    { $match: { freelancer: freelancerId, status: { $ne: 'DRAFT' } } },
+    { $match: { ...scope, status: { $ne: 'DRAFT' } } },
     { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$total' } } },
     { $project: { status: '$_id', count: 1, amount: 1, _id: 0 } },
   ]);
@@ -106,25 +119,6 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
     })
   );
 
-  // Overdue invoices detail
-  const overdueDetail = overdueInvoices.map(inv => {
-    const daysOverdue = Math.floor((now - new Date(inv.dueDate)) / (1000 * 60 * 60 * 24));
-    return {
-      invoiceId: inv._id,
-      number: inv.number,
-      client: inv.client,
-      dueDate: inv.dueDate.toISOString().split('T')[0],
-      balance: 0, // will be filled below
-      daysOverdue,
-    };
-  });
-
-  // Fill balance for overdue invoices
-  for (const od of overdueDetail) {
-    const entries = ledgerEntries.filter(e => e.invoice?.toString() === od.invoiceId.toString());
-    od.balance = entries.reduce((balance, e) => balance + (e.direction === 'DEBIT' ? e.amount : -e.amount), 0);
-  }
-
   return {
     kpis: {
       totalInvoiced,
@@ -134,14 +128,10 @@ export const getAnalyticsSummary = async (freelancerId, { months = 6 } = {}) => 
       overdueCount,
       invoiceCount,
     },
+    recentPayments, recentInvoices, upcomingInvoices,
     monthlyRevenue,
     statusBreakdown,
     topClients,
     overdueInvoices: overdueDetail,
   };
 };
-
-async function getInvoiceBalanceForAnalytics(invoiceId) {
-  const entries = await LedgerEntry.find({ invoice: invoiceId });
-  return entries.reduce((balance, e) => balance + (e.direction === 'DEBIT' ? e.amount : -e.amount), 0);
-}

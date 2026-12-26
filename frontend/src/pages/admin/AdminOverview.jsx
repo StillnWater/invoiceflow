@@ -12,8 +12,8 @@ export function AdminOverviewPage() {
       .catch(err => setError(err.response?.data?.message || 'Failed to load overview'));
   }, []);
 
-  if (error) return <div className="error-text">{error}</div>;
-  if (!data) return <div className="empty">Loading overview…</div>;
+  if (error) return <div className="error-text" role="alert">{error}</div>;
+  if (!data) return <div className="skeleton" role="status">Loading overview…</div>;
 
   return (
     <div>
@@ -34,7 +34,7 @@ export function AdminOverviewPage() {
           <thead><tr><th>Role</th><th className="num">Count</th></tr></thead>
           <tbody>
             {data.usersByRole.map(r => (
-              <tr key={r.role}><td>{r.role}</td><td className="num">{r.count}</td></tr>
+              <tr key={r.role}><td data-label="Role">{r.role}</td><td data-label="Count" className="num">{r.count}</td></tr>
             ))}
           </tbody>
         </table>
@@ -50,9 +50,9 @@ export function AdminOverviewPage() {
             <tbody>
               {data.invoicesByStatus.map(s => (
                 <tr key={s.status}>
-                  <td>{s.status.replace(/_/g, ' ')}</td>
-                  <td className="num">{s.count}</td>
-                  <td className="num">{formatMoney(s.amount)}</td>
+                  <td data-label="Status">{s.status.replace(/_/g, ' ')}</td>
+                  <td data-label="Count" className="num">{s.count}</td>
+                  <td data-label="Amount" className="num">{formatMoney(s.amount)}</td>
                 </tr>
               ))}
             </tbody>

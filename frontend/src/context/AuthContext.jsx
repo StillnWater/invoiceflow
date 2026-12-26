@@ -21,6 +21,8 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
+    sessionStorage.removeItem('invoiceflow-owner');
+    sessionStorage.removeItem('invoiceflow-currency');
     setUser(res.data.user);
     return res.data.user;
   };
@@ -32,6 +34,8 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     await api.post('/auth/logout');
+    sessionStorage.removeItem('invoiceflow-owner');
+    sessionStorage.removeItem('invoiceflow-currency');
     setUser(null);
   };
 

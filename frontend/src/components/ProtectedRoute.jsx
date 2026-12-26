@@ -5,7 +5,7 @@ export function RequireAuth({ children }) {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return <div className="empty">Loading…</div>;
+    return <div className="skeleton" role="status">Loading…</div>;
   }
 
   if (!user) {
@@ -20,7 +20,7 @@ export function RequireRole({ roles, children }) {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return <div className="empty">Loading…</div>;
+    return <div className="skeleton" role="status">Loading…</div>;
   }
 
   if (!user || !roles.includes(user.role)) {

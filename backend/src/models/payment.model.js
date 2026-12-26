@@ -19,7 +19,7 @@ const paymentSchema = new mongoose.Schema({
   },
   method: {
     type: String,
-    enum: ['CASH', 'BANK_TRANSFER', 'UPI', 'CARD', 'OTHER'],
+    enum: ['CASH', 'BANK_TRANSFER', 'UPI', 'CARD', 'OTHER', 'RAZORPAY'],
     required: [true, 'Payment method is required'],
   },
   reference: {

@@ -27,15 +27,16 @@ export function RegisterPage() {
 
   return (
     <div className="auth-page">
-      <h1>InvoiceFlow</h1>
+      <div className="auth-brand"><span className="brand-mark" aria-hidden="true"><span/><span/></span>InvoiceFlow</div>
       <div className="card">
-        <h2>Create account</h2>
-        {error && <div className="error-text">{error}</div>}
+        <h1>Create your account</h1>
+        <p className="muted">Choose how you’ll use InvoiceFlow.</p>
+        {error && <div className="error-text" role="alert">{error}</div>}
         <form onSubmit={handleSubmit}>
           <label htmlFor="name">Name</label>
           <input id="name" value={form.name} onChange={set('name')} required />
           <label htmlFor="email">Email</label>
-          <input id="email" type="email" value={form.email} onChange={set('email')} required />
+          <input placeholder="you@example.com" id="email" type="email" value={form.email} onChange={set('email')} required />
           <label htmlFor="password">Password</label>
           <input id="password" type="password" value={form.password} onChange={set('password')}
             minLength={6} required />

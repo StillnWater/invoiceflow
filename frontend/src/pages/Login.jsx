@@ -32,13 +32,14 @@ export function LoginPage() {
 
   return (
     <div className="auth-page">
-      <h1>InvoiceFlow</h1>
+      <div className="auth-brand"><span className="brand-mark" aria-hidden="true"><span/><span/></span>InvoiceFlow</div>
       <div className="card">
-        <h2>Log in</h2>
-        {error && <div className="error-text">{error}</div>}
+        <h1>Welcome back</h1>
+        <p className="muted">Log in to your InvoiceFlow workspace.</p>
+        {error && <div className="error-text" role="alert">{error}</div>}
         <form onSubmit={handleSubmit}>
           <label htmlFor="email">Email</label>
-          <input id="email" type="email" value={email} autoComplete="email"
+          <input placeholder="you@example.com" id="email" type="email" value={email} autoComplete="email"
             onChange={(e) => setEmail(e.target.value)} required />
           <label htmlFor="password">Password</label>
           <input id="password" type="password" value={password} autoComplete="current-password"

@@ -22,7 +22,8 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "9.13.6",
     "nodemailer": "^10.6.1",
-    "pdfkit": "^0.21.0"
+    "pdfkit": "^0.21.0",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "eslint": "^9.12.0",

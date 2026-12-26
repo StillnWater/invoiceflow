@@ -1,8 +1,11 @@
+import { paymentOptions } from '../services/checkout.js';
+import { mailReady } from '../services/reminders.js';
+import { nextDate } from '../services/recurrence.js';
 import { Invoice } from '../models/invoice.model.js';
 import { Client } from '../models/client.model.js';
 import { Payment } from '../models/payment.model.js';
 import { LedgerEntry } from '../models/ledger.model.js';
-import { createDraftInvoice, calculateTotals } from '../services/invoice.service.js';
+import { createDraftInvoice, calculateTotals, invoiceOptions } from '../services/invoice.service.js';
 import { postCharge, postPayment, postReversal, getInvoiceBalance } from '../services/ledger.service.js';
 import { generateInvoicePdf } from '../services/pdf.service.js';
 import { sendInvoiceEmail } from '../services/email.service.js';
@@ -46,6 +49,40 @@ export const getInvoices = async (req, res, next) => {
     // Whitelist scalar filters, and intersect them with the authorization
     // scope above rather than replacing its constraints.
     const filters = [];
+    if (req.get('X-Currency')) filters.push({ currency: req.currency });
+    const { q, from, to, min, max, sort = 'createdAt', order = 'desc' } = req.query;
+    if (!['number', 'issueDate', 'dueDate', 'total', 'status', 'createdAt'].includes(sort) ||
+        !['asc', 'desc'].includes(order)) {
+      return res.status(400).json({ message: 'Invalid invoice sort' });
+    }
+    if (q) {
+      if (typeof q !== 'string' || q.length > 100) return res.status(400).json({ message: 'Invalid search' });
+      const match = new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const scope = req.user.role === 'FREELANCER' ? { freelancer: req.user._id }
+        : req.user.role === 'CLIENT' ? { user: req.user._id } : {};
+      const clients = await Client.find({ ...scope, name: match }).distinct('_id');
+      filters.push({ $or: [{ number: match }, { client: { $in: clients } }] });
+    }
+    for (const [value, op] of [[from, '$gte'], [to, '$lt']]) {
+      if (!value) continue;
+      if (typeof value !== 'string') return res.status(400).json({ message: 'Invalid issue date' });
+      const date = new Date(value);
+      if (!Number.isFinite(+date) || date.toISOString().slice(0, 10) !== value) {
+        return res.status(400).json({ message: 'Invalid issue date' });
+      }
+      if (op === '$lt') date.setUTCDate(date.getUTCDate() + 1);
+      filters.push({ issueDate: { [op]: date } });
+    }
+    for (const [value, op] of [[min, '$gte'], [max, '$lte']]) {
+      if (!value) continue;
+      if (typeof value !== 'string') return res.status(400).json({ message: 'Invalid amount' });
+      const amount = Math.round(Number(value) * 100);
+      if (!/^\d+(\.\d{1,2})?$/.test(value) || !Number.isSafeInteger(amount)) {
+        return res.status(400).json({ message: 'Invalid amount' });
+      }
+      filters.push({ total: { [op]: amount } });
+    }
+
     if (status) {
       if (typeof status !== 'string' || !VALID_STATUSES.includes(status)) {
         return res.status(400).json({ message: 'Invalid status filter' });
@@ -58,13 +95,29 @@ export const getInvoices = async (req, res, next) => {
       }
       filters.push({ client });
     }
+    const view = req.query.view;
+    if (view === 'recurring') {
+      filters.push({ nextRun: { $ne: null } });
+    } else if (view) {
+      const scopes = new Map([
+        ['invoiced', ['SENT', 'PARTIALLY_PAID', 'PAID']],
+        ['collected', ['PARTIALLY_PAID', 'PAID']],
+        ['outstanding', ['SENT', 'PARTIALLY_PAID']],
+        ['overdue', ['SENT', 'PARTIALLY_PAID']],
+      ]);
+      if (!scopes.has(view)) return res.status(400).json({ message: 'Invalid invoice view' });
+      filters.push({ status: { $in: scopes.get(view) } });
+      if (view === 'overdue') filters.push({ dueDate: { $lt: new Date() } });
+    }
     if (filters.length) query.$and = filters;
 
     const skip = (Number(page) - 1) * Number(limit);
     const [invoices, total] = await Promise.all([
       Invoice.find(query)
         .populate('client', 'name email company')
-        .sort({ createdAt: -1, _id: -1 })
+        .populate(req.user.role === 'CLIENT' ? [{ path: 'freelancer', select: 'name' }] : [])
+        .select('-logo -signature')
+        .sort({ [sort]: order === 'asc' ? 1 : -1, _id: -1 })
         .skip(skip)
         .limit(Number(limit)),
       Invoice.countDocuments(query),
@@ -124,7 +177,9 @@ export const getInvoiceById = async (req, res, next) => {
     const payments = await Payment.find({ invoice: invoice._id });
     const ledger = await LedgerEntry.find({ invoice: invoice._id }).sort({ createdAt: 1 });
 
-    res.json({ invoice: { ...invoice.toObject(), isOverdue }, payments, ledgerEntries: ledger });
+    const balance = ledger.reduce((sum, e) => sum + (e.direction === 'DEBIT' ? e.amount : -e.amount), 0);
+    res.json({ invoice: { ...invoice.toObject(), isOverdue }, payments, ledgerEntries: ledger,
+      mailReady: mailReady(), options: await paymentOptions(invoice, balance) });
   } catch (error) {
     next(error);
   }
@@ -143,7 +198,7 @@ export const updateInvoice = async (req, res, next) => {
         return res.status(409).json({ message: 'Only draft invoices can be edited' });
       }
 
-      const { clientId, items = invoice.items, taxRate = invoice.taxRate, dueDate = invoice.dueDate, notes, currency } = req.body;
+      const { clientId, items = invoice.items, taxRate = invoice.taxRate, dueDate = invoice.dueDate, notes } = req.body;
       if (clientId !== undefined) {
         if (typeof clientId !== 'string' || !/^[a-f\d]{24}$/i.test(clientId)) {
           return res.status(400).json({ message: 'Invalid client ID' });
@@ -153,15 +208,14 @@ export const updateInvoice = async (req, res, next) => {
         invoice.client = client._id;
       }
       validateInvoiceValues({ items, taxRate, dueDate });
-      const { subtotal, taxAmount, total } = calculateTotals(items, taxRate);
+      const { discountRate = invoice.discountRate } = req.body;
+      Object.assign(invoice, invoiceOptions(req.body, invoice), calculateTotals(items, taxRate, discountRate));
+      invoice.discountRate = discountRate;
       invoice.items = items;
-      invoice.subtotal = subtotal;
       invoice.taxRate = taxRate;
-      invoice.taxAmount = taxAmount;
-      invoice.total = total;
       invoice.dueDate = dueDate;
       if (notes !== undefined) invoice.notes = notes;
-      if (currency) invoice.currency = currency;
+
 
       await invoice.save();
       res.json({ message: 'Invoice updated successfully', invoice });
@@ -218,6 +272,7 @@ export const sendInvoice = async (req, res, next) => {
       // Update invoice status
       invoice.status = 'SENT';
       invoice.sentAt = new Date();
+      if (invoice.frequency !== 'none') invoice.nextRun = nextDate(invoice.sentAt, invoice.frequency);
       await invoice.save();
 
       // Create ledger entry for the charge
@@ -282,6 +337,7 @@ export const voidInvoice = async (req, res, next) => {
 
       // Update invoice status
       invoice.status = 'VOID';
+      invoice.nextRun = null;
       invoice.voidedAt = new Date();
       await invoice.save();
 
@@ -314,4 +370,17 @@ export const voidInvoice = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+export const stopSchedule = async (req, res, next) => {
+  try {
+    await withLock('invoice-' + req.params.id.toLowerCase(), async () => {
+      const invoice = await Invoice.findOneAndUpdate(
+        { _id: req.params.id, freelancer: req.user._id, nextRun: { $ne: null } },
+        { $set: { nextRun: null, frequency: 'none' } }, { new: true }
+      );
+      if (!invoice) return res.status(404).json({ message: 'Active schedule not found' });
+      res.json({ invoice });
+    });
+  } catch (error) { next(error); }
 };

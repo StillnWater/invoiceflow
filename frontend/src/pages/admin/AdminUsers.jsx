@@ -4,17 +4,18 @@ import { formatDate } from '../../utils/formatters';
 import { Toast } from '../../components/Modal';
 
 export function AdminUsersPage() {
-  const [users, setUsers] = useState([]);
+  const [users, setUsers] = useState(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => new URLSearchParams(location.search).get('q') || '');
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
   const load = useCallback(() => {
+    setError('');
     const params = new URLSearchParams({ page, limit: 20 });
     if (search) params.set('search', search);
     if (role) params.set('role', role);
@@ -46,16 +47,16 @@ export function AdminUsersPage() {
   return (
     <div>
       <h1>Users {total > 0 && <span className="muted" style={{ fontSize: '1rem' }}>({total})</span>}</h1>
-      {error && <div className="error-text">{error}</div>}
+      {error && <div className="error-text" role="alert">{error}</div>}
 
       <div className="card" style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <div style={{ flex: 2, minWidth: 180 }}>
-          <label>Search</label>
-          <input value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="Name or email…" />
+          <label htmlFor="search">Search</label>
+          <input id="search" value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="Name or email…" />
         </div>
         <div style={{ flex: 1, minWidth: 130 }}>
-          <label>Role</label>
-          <select value={role} onChange={e => { setPage(1); setRole(e.target.value); }}>
+          <label htmlFor="role">Role</label>
+          <select id="role" value={role} onChange={e => { setPage(1); setRole(e.target.value); }}>
             <option value="">All</option>
             <option value="FREELANCER">Freelancer</option>
             <option value="CLIENT">Client</option>
@@ -63,8 +64,8 @@ export function AdminUsersPage() {
           </select>
         </div>
         <div style={{ flex: 1, minWidth: 130 }}>
-          <label>Status</label>
-          <select value={status} onChange={e => { setPage(1); setStatus(e.target.value); }}>
+          <label htmlFor="status">Status</label>
+          <select id="status" value={status} onChange={e => { setPage(1); setStatus(e.target.value); }}>
             <option value="">All</option>
             <option value="ACTIVE">Active</option>
             <option value="SUSPENDED">Suspended</option>
@@ -73,20 +74,22 @@ export function AdminUsersPage() {
       </div>
 
       <div className="card">
-        <table>
+        {!users && !error && <div className="skeleton" role="status">Loading users…</div>}
+        {users?.length === 0 && <div className="empty">No matches. Try another name or remove a filter.</div>}
+        {!!users?.length && <table>
           <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Joined</th><th></th></tr></thead>
           <tbody>
             {users.map(u => (
               <tr key={u._id}>
-                <td>{u.name}</td>
-                <td>{u.email}</td>
-                <td>{u.role}</td>
-                <td>
+                <td data-label="Name">{u.name}</td>
+                <td data-label="Email">{u.email}</td>
+                <td data-label="Role">{u.role}</td>
+                <td data-label="Status">
                   <span className={`badge ${u.status === 'ACTIVE' ? 'PAID' : 'VOID'}`}
                     style={u.status === 'ACTIVE' ? {} : {}}>{u.status}</span>
                 </td>
-                <td>{formatDate(u.createdAt)}</td>
-                <td style={{ textAlign: 'right' }}>
+                <td data-label="Joined">{formatDate(u.createdAt)}</td>
+                <td data-label="Actions" style={{ textAlign: 'right' }}>
                   {u.role !== 'ADMIN' && (
                     <button
                       className={u.status === 'ACTIVE' ? 'danger' : 'secondary'}
@@ -99,7 +102,7 @@ export function AdminUsersPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table>}
       </div>
 
       {pages > 1 && (

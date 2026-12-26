@@ -1,3 +1,5 @@
+import { collections } from '../controllers/collections.controller.js';
+import { workspace } from '../middleware/workspace.js';
 import express from 'express';
 import {
   createClient,
@@ -12,11 +14,12 @@ import { requireRole } from '../middleware/role.middleware.js';
 
 const router = express.Router();
 
-router.use(authMiddleware);
+router.use(authMiddleware, workspace('clients'));
 router.use(requireRole('FREELANCER'));
 
 router.post('/', createClient);
 router.get('/', getClients);
+router.get('/:id/profile', collections);
 router.get('/:id', getClientById);
 router.put('/:id', updateClient);
 router.patch('/:id/archive', archiveClient);

@@ -1,3 +1,4 @@
+import { selectedCurrency } from './currency';
 // Money is stored/transmitted in paise; format for display.
 export const fromPaise = (paise) => {
   if (typeof paise !== 'number' || isNaN(paise)) return 0;
@@ -13,7 +14,7 @@ export const toPaise = (amount) => {
 export const lineAmountPaise = (quantity, unitPrice) =>
   Math.round(quantity * toPaise(unitPrice));
 
-export const formatMoney = (paise, currency = 'INR') => {
+export const formatMoney = (paise, currency = selectedCurrency()) => {
   return `${currency} ${fromPaise(paise).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 

@@ -1,5 +1,9 @@
+import { DraftAssistant } from '../../components/DraftAssistant';
+import { useWorkspace } from '../../context/Workspace';
+import { GstSummary } from '../../components/Gst';
+import { Receipt, InvoiceActivity } from '../../components/InvoiceActivity';
 import { useEffect, useState, useCallback } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import api from '../../api/client';
 import { formatMoney, formatDate, toPaise, lineAmountPaise } from '../../utils/formatters';
 import { ledgerBalance } from '../../utils/ledger';
@@ -8,12 +12,24 @@ import { Modal, ModalTrigger, StatusBadge, Toast } from '../../components/Modal'
 const METHODS = ['CASH', 'BANK_TRANSFER', 'UPI', 'CARD', 'OTHER'];
 
 export function InvoiceDetailPage() {
+  const { can } = useWorkspace();
   const { id } = useParams();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [showPay, setShowPay] = useState(false);
-  const [toast, setToast] = useState('');
+  const location = useLocation();
+  const [toast, setToast] = useState(location.state?.message || '');
+
+  useEffect(() => {
+    if (location.state?.message) navigate(location.pathname, { replace: true, state: null });
+  }, [location, navigate]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 3000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const load = useCallback(() => {
     api.get(`/invoices/${id}`)
@@ -23,10 +39,10 @@ export function InvoiceDetailPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
+  const showToast = setToast;
 
-  if (error) return <div className="error-text">{error}</div>;
-  if (!data) return <div className="empty">Loading…</div>;
+  if (error) return <div className="error-text" role="alert">{error}</div>;
+  if (!data) return <div className="skeleton" role="status">Loading…</div>;
 
   const { invoice, payments, ledgerEntries } = data;
   const balance = ledgerBalance(ledgerEntries);
@@ -81,19 +97,33 @@ export function InvoiceDetailPage() {
       <div className="topbar">
         <h1>{invoice.number} <StatusBadge status={invoice.status} /> {invoice.isOverdue && <span className="badge overdue">Overdue</span>}</h1>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
+          {can('billing') && <Link className="btn outline" to={'/freelancer/invoices/new?copy=' + id}>Duplicate</Link>}
           <button className="secondary" onClick={downloadPdf}>Download PDF</button>
-          {invoice.status === 'DRAFT' && <>
+          {can('billing') && invoice.status === 'DRAFT' && <>
             <Link to={`/freelancer/invoices/${id}/edit`} className="btn" style={{ textDecoration: 'none' }}>Edit</Link>
             <button onClick={send}>Send</button>
             <button className="danger" onClick={del}>Delete</button>
           </>}
           {['SENT', 'PARTIALLY_PAID'].includes(invoice.status) && <>
-            <ModalTrigger onClick={() => setShowPay(true)}>Record payment</ModalTrigger>
-            <button className="danger" onClick={voidInvoice}>Void</button>
+            {can('payments') && <ModalTrigger onClick={() => setShowPay(true)}>Record payment</ModalTrigger>}
+            {can('billing') && <DraftAssistant kind="reminder" value={invoice.number + ' · ' + formatMoney(balance, invoice.currency) + ' due ' + formatDate(invoice.dueDate)}/>}
+            {can('billing') && <button className="danger" onClick={voidInvoice}>Void</button>}
           </>}
         </div>
       </div>
 
+      {can('billing') && invoice.frequency && invoice.frequency !== 'none' && invoice.status !== 'VOID' &&
+        <div className="card bulk">
+          <strong>Repeats {invoice.frequency}</strong>
+          {invoice.nextRun ? <>
+            Next draft {formatDate(invoice.nextRun)}
+            <button className="secondary" onClick={async () => {
+              if (!confirm('Stop generating future drafts?')) return;
+              try { await api.post('/invoices/' + id + '/stop'); load(); showToast('Schedule stopped'); }
+              catch { showToast('Unable to stop schedule'); }
+            }}>Stop schedule</button>
+          </> : 'Schedule starts when sent'}
+        </div>}
       <div className="card">
         <div className="form-row">
           <div>
@@ -113,26 +143,29 @@ export function InvoiceDetailPage() {
             )}
           </div>
         </div>
+        {invoice.terms && <p>Payment terms: {invoice.terms}</p>}
         {invoice.notes && <p className="muted" style={{ marginTop: '0.75rem' }}>Notes: {invoice.notes}</p>}
       </div>
 
       <div className="card">
         <h2>Items</h2>
+        <GstSummary invoice={invoice}/>
         <table>
           <thead><tr><th>Description</th><th className="num">Qty</th><th className="num">Unit price</th><th className="num">Amount</th></tr></thead>
           <tbody>
             {invoice.items.map((it, i) => (
               <tr key={i}>
-                <td>{it.description}</td>
-                <td className="num">{it.quantity}</td>
-                <td className="num">{formatMoney(toPaise(it.unitPrice), invoice.currency)}</td>
-                <td className="num">{formatMoney(lineAmountPaise(it.quantity, it.unitPrice), invoice.currency)}</td>
+                <td data-label="Description">{it.description}</td>
+                <td data-label="Qty" className="num">{it.quantity}</td>
+                <td data-label="Unit price" className="num">{formatMoney(toPaise(it.unitPrice), invoice.currency)}</td>
+                <td data-label="Amount" className="num">{formatMoney(lineAmountPaise(it.quantity, it.unitPrice), invoice.currency)}</td>
               </tr>
             ))}
           </tbody>
         </table>
         <div style={{ textAlign: 'right', marginTop: '0.75rem' }}>
           <div className="muted">Subtotal: {formatMoney(invoice.subtotal, invoice.currency)}</div>
+          {!!invoice.discountRate && <div>Discount ({invoice.discountRate}%): −{formatMoney(invoice.discountAmount, invoice.currency)}</div>}
           <div className="muted">Tax ({invoice.taxRate}%): {formatMoney(invoice.taxAmount, invoice.currency)}</div>
           <strong>Total: {formatMoney(invoice.total, invoice.currency)}</strong>
         </div>
@@ -146,15 +179,15 @@ export function InvoiceDetailPage() {
               <div className="empty">No payments recorded.</div>
             ) : (
               <table>
-                <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th>Status</th></tr></thead>
+                <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th>Status</th><th>Receipt</th></tr></thead>
                 <tbody>
                   {payments.map(p => (
                     <tr key={p._id}>
-                      <td>{formatDate(p.paidOn)}</td>
-                      <td>{p.method.replace('_', ' ')}</td>
-                      <td>{p.reference || '—'}</td>
-                      <td className="num">{formatMoney(p.amount, invoice.currency)}</td>
-                      <td>{p.status}</td>
+                      <td data-label="Date">{formatDate(p.paidOn)}</td>
+                      <td data-label="Method">{p.method.replace('_', ' ')}</td>
+                      <td data-label="Reference">{p.reference || '—'}</td>
+                      <td data-label="Amount" className="num">{formatMoney(p.amount, invoice.currency)}</td>
+                      <td data-label="Status">{p.status}</td><td data-label="Receipt"><Receipt payment={p}/></td>
                     </tr>
                   ))}
                 </tbody>
@@ -169,11 +202,11 @@ export function InvoiceDetailPage() {
               <tbody>
                 {ledgerEntries.map(e => (
                   <tr key={e._id} className={`ledger-row ${e.type}`}>
-                    <td>{formatDate(e.createdAt)}</td>
-                    <td>{e.type}</td>
-                    <td>{e.direction}</td>
-                    <td className="num">{formatMoney(e.amount, invoice.currency)}</td>
-                    <td className="muted">{e.memo}</td>
+                    <td data-label="Date">{formatDate(e.createdAt)}</td>
+                    <td data-label="Type">{e.type}</td>
+                    <td data-label="Direction">{e.direction}</td>
+                    <td data-label="Amount" className="num">{formatMoney(e.amount, invoice.currency)}</td>
+                    <td data-label="Memo" className="muted">{e.memo}</td>
                   </tr>
                 ))}
               </tbody>
@@ -185,6 +218,7 @@ export function InvoiceDetailPage() {
         </>
       )}
 
+      <InvoiceActivity data={data} refresh={can('billing') ? load : null}/>
       {showPay && (
         <RecordPaymentModal
           invoice={invoice}
@@ -234,16 +268,16 @@ function RecordPaymentModal({ invoice, balance, onClose, onDone }) {
   return (
     <Modal title={`Record payment — ${invoice.number}`} onClose={onClose}>
       <p className="muted">Balance due: <strong>{formatMoney(balance, invoice.currency)}</strong></p>
-      {error && <div className="error-text">{error}</div>}
+      {error && <div className="error-text" role="alert">{error}</div>}
       <form onSubmit={handleSubmit}>
-        <label>Amount (₹) *</label>
-        <input type="number" min="0.01" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} required />
-        <label>Method *</label>
-        <select value={method} onChange={e => setMethod(e.target.value)}>
+        <label htmlFor="amount">Amount ({invoice.currency}) *</label>
+        <input id="amount" type="number" min="0.01" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} required />
+        <label htmlFor="method">Method *</label>
+        <select id="method" value={method} onChange={e => setMethod(e.target.value)}>
           {METHODS.map(m => <option key={m} value={m}>{m.replace('_', ' ')}</option>)}
         </select>
-        <label>Reference</label>
-        <input value={reference} onChange={e => setReference(e.target.value)} placeholder="Transaction id (optional)" />
+        <label htmlFor="reference">Reference</label>
+        <input id="reference" value={reference} onChange={e => setReference(e.target.value)} placeholder="Transaction id (optional)" />
         <div style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem' }}>
           <button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Record payment'}</button>
           <button type="button" className="secondary" onClick={onClose}>Cancel</button>

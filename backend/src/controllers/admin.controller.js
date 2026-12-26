@@ -12,13 +12,14 @@ export const adminOverview = async (req, res, next) => {
     ]);
 
     const invoicesByStatus = await Invoice.aggregate([
-      { $match: { status: { $ne: 'DRAFT' } } },
+      { $match: { currency: req.currency, status: { $ne: 'DRAFT' } } },
       { $group: { _id: '$status', count: { $sum: 1 }, amount: { $sum: '$total' } } },
       { $project: { status: '$_id', count: 1, amount: 1, _id: 0 } },
     ]);
 
     // Money totals from the ledger (platform-wide, read-only)
-    const entries = await LedgerEntry.find({}, 'type amount direction reverses');
+    const ids = await Invoice.distinct('_id', { currency: req.currency });
+    const entries = await LedgerEntry.find({ invoice: { $in: ids } }, 'type amount direction reverses');
     const chargeTotal = entries.filter(e => e.type === 'CHARGE' && !e.reverses).reduce((s, e) => s + e.amount, 0);
     const revDebit = entries.filter(e => e.type === 'REVERSAL' && e.direction === 'DEBIT').reduce((s, e) => s + e.amount, 0);
     const payTotal = entries.filter(e => e.type === 'PAYMENT' && e.direction === 'CREDIT' && !e.reverses).reduce((s, e) => s + e.amount, 0);
