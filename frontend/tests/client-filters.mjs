@@ -195,3 +195,57 @@ test('a mutation completing after a filter change refreshes the new filter', { t
   assert.equal(await filter.isChecked(), true);
   assert.deepEqual(requests, [false, true, true]);
 });
+
+test('same-filter refresh preserves focus on another client during and after archive', { timeout: 15000 }, async t => {
+  const { page, nextRequest, delayArchive } = await setup(t);
+  const mutation = delayArchive();
+  // Add a second active client through the real add dialog, then refresh both rows.
+  const adding = nextRequest(false);
+  await page.getByRole('button', { name: 'Add client' }).click();
+  await page.getByLabel('Name *').fill('Other');
+  await page.getByLabel('Email *').fill('other@example.test');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await (await adding).respond([client('Active'), client('Other')]);
+  const other = page.getByRole('link', { name: 'Other', exact: true });
+  await other.waitFor();
+  await page.getByRole('row').filter({ hasText: 'Active@example.test' }).getByRole('button', { name: 'Archive', exact: true }).click();
+  await mutation.requested;
+  await other.focus();
+  const refreshing = nextRequest(false);
+  mutation.release();
+  const refresh = await refreshing;
+  assert.equal(await other.evaluate(el => document.activeElement === el), true);
+  await refresh.respond([client('Other')]);
+  assert.equal(await other.evaluate(el => document.activeElement === el), true);
+});
+
+test('archive refresh falls back to filter when the focused row disappears', { timeout: 15000 }, async t => {
+  const { page, nextRequest, filter, delayArchive } = await setup(t);
+  const mutation = delayArchive();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  await mutation.requested;
+  const link = page.getByRole('link', { name: 'Active', exact: true });
+  await link.focus();
+  const refreshing = nextRequest(false);
+  mutation.release();
+  const refresh = await refreshing;
+  assert.equal(await link.evaluate(el => document.activeElement === el), true);
+  await refresh.respond([]);
+  assert.equal(await filter.evaluate(el => document.activeElement === el), true);
+});
+
+test('archive refresh does not steal focus from a control outside the table', { timeout: 15000 }, async t => {
+  const { page, nextRequest, filter, delayArchive } = await setup(t);
+  const mutation = delayArchive();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  await mutation.requested;
+  await page.getByRole('link', { name: 'Active', exact: true }).focus();
+  const refreshing = nextRequest(false);
+  mutation.release();
+  const refresh = await refreshing;
+  const add = page.getByRole('button', { name: 'Add client' });
+  await add.focus();
+  await refresh.respond([]);
+  assert.equal(await add.evaluate(el => document.activeElement === el), true);
+  assert.equal(await filter.isChecked(), false);
+});

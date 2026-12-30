@@ -1,5 +1,5 @@
 import { useWorkspace } from '../../context/Workspace';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api/client';
 import { Modal, ModalTrigger, Toast } from '../../components/Modal';
@@ -9,12 +9,24 @@ const EMPTY_FORM = { name: '', email: '', company: '', address: '', phone: '', c
 export function ClientsPage() {
   const { can } = useWorkspace();
   const [search, setSearch] = useSearchParams();
-  // A new query object identifies every filter change or mutation refresh.
-  const [query, setQuery] = useState({ archived: false });
+  // Filter identity changes only on selection; request identity also changes on refresh.
+  const [query, setQuery] = useState({ filter: { archived: false } });
   const [response, setResponse] = useState(null);
   const current = response?.query === query ? response : null;
-  const clients = current?.clients;
+  // Keep the existing table mounted only while refreshing the same selected filter.
+  const clients = response?.query.filter === query.filter ? response.clients : null;
   const loadError = current?.error;
+  const filterRef = useRef(null);
+  const tableRef = useRef(null);
+  const previousFocus = useRef(null);
+
+  useLayoutEffect(() => {
+    const focused = previousFocus.current;
+    previousFocus.current = null;
+    if (focused && !focused.isConnected && document.activeElement === document.body) {
+      filterRef.current?.focus();
+    }
+  }, [response]);
   const [modal, setModal] = useState(null); // null | {mode:'add'} | {mode:'edit', client}
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
@@ -26,13 +38,15 @@ export function ClientsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    api.get(`/clients?archived=${query.archived}`, { signal: controller.signal })
-      .then(res => {
-        if (!controller.signal.aborted) setResponse({ query, clients: res.data.clients });
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) setResponse({ query, error: err.response?.data?.message || 'Failed to load clients' });
-      });
+    const commit = result => {
+      if (controller.signal.aborted) return;
+      const focused = document.activeElement;
+      previousFocus.current = tableRef.current?.contains(focused) ? focused : null;
+      setResponse({ query, ...result });
+    };
+    api.get(`/clients?archived=${query.filter.archived}`, { signal: controller.signal })
+      .then(res => commit({ clients: res.data.clients }))
+      .catch(err => commit({ error: err.response?.data?.message || 'Failed to load clients' }));
     return () => controller.abort();
   }, [query]);
 
@@ -95,7 +109,7 @@ export function ClientsPage() {
         <h1>Clients</h1>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <label style={{ margin: 0 }}>
-            <input type="checkbox" checked={query.archived} onChange={e => setQuery({ archived: e.target.checked })} style={{ width: 'auto' }} />
+            <input type="checkbox" ref={filterRef} checked={query.filter.archived} onChange={e => setQuery({ filter: { archived: e.target.checked } })} style={{ width: 'auto' }} />
             {' '}Show archived
           </label>
           {can('clients') && <ModalTrigger onClick={openAdd}>Add client</ModalTrigger>}
@@ -103,11 +117,12 @@ export function ClientsPage() {
       </div>
 
       {loadError && <div role="alert" className="error-text">{loadError}</div>}
+      {!current && clients && <div role="status" className="muted">Refreshing clients…</div>}
       {!clients ? (loadError ? null : <div role="status" className="skeleton">Loading clients…</div>) : clients.length === 0 ? (
         <div className="empty">No clients yet. Click “Add client” to create one.</div>
       ) : (
         <div className="card">
-          <table>
+          <table ref={tableRef}>
             <thead>
               <tr><th>Name</th><th>Email</th><th>Company</th><th>Login</th><th></th></tr>
             </thead>
