@@ -1,5 +1,5 @@
 import { useWorkspace } from '../../context/Workspace';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../../api/client';
 import { Modal, ModalTrigger, Toast } from '../../components/Modal';
@@ -9,21 +9,32 @@ const EMPTY_FORM = { name: '', email: '', company: '', address: '', phone: '', c
 export function ClientsPage() {
   const { can } = useWorkspace();
   const [search, setSearch] = useSearchParams();
-  const [clients, setClients] = useState(null);
-  const [showArchived, setShowArchived] = useState(false);
+  // A new query object identifies every filter change or mutation refresh.
+  const [query, setQuery] = useState({ archived: false });
+  const [response, setResponse] = useState(null);
+  const current = response?.query === query ? response : null;
+  const clients = current?.clients;
+  const loadError = current?.error;
   const [modal, setModal] = useState(null); // null | {mode:'add'} | {mode:'edit', client}
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [tempPassword, setTempPassword] = useState(null);
 
-  const load = useCallback(() => {
-    api.get(`/clients?archived=${showArchived}`)
-      .then(res => setClients(res.data.clients))
-      .catch(err => setError(err.response?.data?.message || 'Failed to load clients'));
-  }, [showArchived]);
+  // Functional refresh uses the latest selected filter even if a save finishes later.
+  const load = () => setQuery(previous => ({ ...previous }));
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.get(`/clients?archived=${query.archived}`, { signal: controller.signal })
+      .then(res => {
+        if (!controller.signal.aborted) setResponse({ query, clients: res.data.clients });
+      })
+      .catch(err => {
+        if (!controller.signal.aborted) setResponse({ query, error: err.response?.data?.message || 'Failed to load clients' });
+      });
+    return () => controller.abort();
+  }, [query]);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -84,15 +95,15 @@ export function ClientsPage() {
         <h1>Clients</h1>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <label style={{ margin: 0 }}>
-            <input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} style={{ width: 'auto' }} />
+            <input type="checkbox" checked={query.archived} onChange={e => setQuery({ archived: e.target.checked })} style={{ width: 'auto' }} />
             {' '}Show archived
           </label>
           {can('clients') && <ModalTrigger onClick={openAdd}>Add client</ModalTrigger>}
         </div>
       </div>
 
-      {error && !modal && <div role="alert" className="error-text">{error}</div>}
-      {!clients ? (error ? null : <div role="status" className="skeleton">Loading clients…</div>) : clients.length === 0 ? (
+      {loadError && <div role="alert" className="error-text">{loadError}</div>}
+      {!clients ? (loadError ? null : <div role="status" className="skeleton">Loading clients…</div>) : clients.length === 0 ? (
         <div className="empty">No clients yet. Click “Add client” to create one.</div>
       ) : (
         <div className="card">
