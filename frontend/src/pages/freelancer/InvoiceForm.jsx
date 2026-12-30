@@ -4,7 +4,7 @@ import { currencies, selectedCurrency } from '../../utils/currency';
 import { GstForm } from '../../components/Gst';
 import { Templates } from './Templates';
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams, useOutletContext } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams, useOutletContext } from 'react-router-dom';
 import api from '../../api/client';
 import { Branding, InvoicePreview } from './InvoicePreview';
 
@@ -26,6 +26,15 @@ export function InvoiceFormPage({ quotation = false }) {
 
 function Editor({ id, copy, user, cacheKey, business, shared, quotation }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  // A direct entry (new tab / pasted URL) is React Router's initial entry:
+  // key 'default'. navigate(-1) there stays put, so fall back in-app instead.
+  // In-app arrivals have a generated key and keep the ordinary back behavior.
+  const cancel = () => {
+    if (location.key && location.key !== 'default') navigate(-1);
+    else navigate(quotation ? '/freelancer/quotes'
+      : id ? '/freelancer/invoices/' + encodeURIComponent(id) : '/freelancer/invoices');
+  };
   const { switchCurrency } = useOutletContext();
   const isEdit = !!id;
   const [clients, setClients] = useState(null);
@@ -204,7 +213,7 @@ function Editor({ id, copy, user, cacheKey, business, shared, quotation }) {
         {error && <p className="error-text">{error}</p>}
         <div className="actions">
           <button type="submit">{busy ? 'Saving…' : quotation ? 'Create quote' : isEdit ? 'Save changes' : 'Create draft'}</button>
-          <button type="button" className="secondary" onClick={() => navigate(-1)}>Cancel</button>
+          <button type="button" className="secondary" onClick={cancel}>Cancel</button>
         </div>
         </fieldset>
       </form>
