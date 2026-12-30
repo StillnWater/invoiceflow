@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
+import { registerClientFilterTests } from './client-filter-cases.mjs';
 
 const origin = 'https://invoiceflow.test';
 const path = '/freelancer/invoices';
 let browser;
-before(async () => { browser = await chromium.launch(); });
+before(async () => { browser = await chromium.launch(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}); });
 after(async () => { await browser?.close(); });
 
 function response(status, page = 1, total = 1, pages = 1) {
@@ -119,3 +120,6 @@ test('only the current invoice filter and page control the list', async t => {
     releaseVoid.resolve();
   }
 });
+
+// The existing CI command runs both filter families with the same browser.
+registerClientFilterTests(() => browser);
