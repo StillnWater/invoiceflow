@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import api from '../../api/client';
 import { formatDate } from '../../utils/formatters';
 import { Toast } from '../../components/Modal';
@@ -11,6 +11,8 @@ export function AdminUsersPage() {
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('');
   const [toast, setToast] = useState('');
+  const results = useRef(null);
+  const returnTo = useRef(null);
 
   const params = new URLSearchParams({ page, limit: 20 });
   if (search) params.set('search', search);
@@ -20,6 +22,23 @@ export function AdminUsersPage() {
   const current = response?.query === query && response.refresh === refresh ? response : null;
   const { users, total, pages } = current?.data || {};
   const error = current?.error;
+
+  // Rows and pagination disappear while loading. Keep a keyboard stop at
+  // the results until the same action is available again.
+  const holdFocus = button => {
+    if (document.activeElement !== button) return;
+    returnTo.current = button.id;
+    results.current.focus({ preventScroll: true });
+  };
+
+  useLayoutEffect(() => {
+    if (!current || !returnTo.current) return;
+    const target = document.getElementById(returnTo.current);
+    returnTo.current = null;
+    if (document.activeElement === results.current && target && !target.disabled) {
+      target.focus();
+    }
+  }, [current]);
 
   useEffect(() => {
     let active = true;
@@ -36,10 +55,11 @@ export function AdminUsersPage() {
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
 
-  const toggleStatus = async (user) => {
+  const toggleStatus = async (user, button) => {
     const next = user.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
     try {
       await api.patch(`/admin/users/${user._id}/status`, { status: next });
+      holdFocus(button);
       showToast(next === 'SUSPENDED' ? `${user.name} suspended` : `${user.name} reactivated`);
       setRefresh(value => value + 1);
     } catch (err) {
@@ -76,7 +96,8 @@ export function AdminUsersPage() {
         </div>
       </div>
 
-      <div className="card">
+      <div className="card" role="region" aria-label="User results" tabIndex={-1}
+        ref={results} onBlur={e => { if (e.target === e.currentTarget) returnTo.current = null; }}>
         {!users && !error && <div className="skeleton" role="status">Loading users…</div>}
         {users?.length === 0 && <div className="empty">No matches. Try another name or remove a filter.</div>}
         {!!users?.length && <table>
@@ -95,9 +116,10 @@ export function AdminUsersPage() {
                 <td data-label="Actions" style={{ textAlign: 'right' }}>
                   {u.role !== 'ADMIN' && (
                     <button
+                      id={`user-status-${u._id}`}
                       className={u.status === 'ACTIVE' ? 'danger' : 'secondary'}
                       style={{ padding: '0.2rem 0.6rem' }}
-                      onClick={() => toggleStatus(u)}>
+                      onClick={e => toggleStatus(u, e.currentTarget)}>
                       {u.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
                     </button>
                   )}
@@ -110,9 +132,11 @@ export function AdminUsersPage() {
 
       {pages > 1 && (
         <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
-          <button className="secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Prev</button>
+          <button id="users-prev" className="secondary" disabled={page <= 1}
+            onClick={e => { holdFocus(e.currentTarget); setPage(p => p - 1); }}>← Prev</button>
           <span className="muted">Page {page} of {pages}</span>
-          <button className="secondary" disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Next →</button>
+          <button id="users-next" className="secondary" disabled={page >= pages}
+            onClick={e => { holdFocus(e.currentTarget); setPage(p => p + 1); }}>Next →</button>
         </div>
       )}
 

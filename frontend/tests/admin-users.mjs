@@ -17,24 +17,33 @@ function users(role, page, status = 'ACTIVE') {
   };
 }
 
+async function openUsers(t, handleUsers) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  t.after(() => page.close());
+  await page.route('**/*', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (url.pathname === '/admin/users') return route.fulfill({ path: 'dist/index.html' });
+    if (/^\/assets\/[\w.-]+\.(css|js)$/.test(url.pathname)) return route.fulfill({ path: 'dist' + url.pathname });
+    if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'ADMIN', name: 'Example' } } });
+    if (url.pathname === '/api/workspace') return route.fulfill({ json: {
+      business: {}, owner: { name: 'Example' }, teams: [], hidden: [], permissions: [],
+    } });
+    if (url.pathname === '/api/workspace/notifications') return route.fulfill({ json: [] });
+    if (url.pathname.startsWith('/api/admin/users')) return handleUsers(route, request, url);
+    return route.abort();
+  });
+  await page.goto(origin + '/admin/users');
+  return page;
+}
+
 for (const outcome of ['success', 'failure']) {
   test(`an obsolete Client ${outcome} cannot change the Freelancer list`, { timeout: 20000 }, async t => {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    t.after(() => page.close());
     const client = Promise.withResolvers();
     let status = 'ACTIVE';
-    await page.route('**/*', route => {
-      const request = route.request();
-      const url = new URL(request.url());
-      if (url.origin !== origin) return route.abort();
-      if (url.pathname === '/admin/users') return route.fulfill({ path: 'dist/index.html' });
-      if (/^\/assets\/[\w.-]+\.(css|js)$/.test(url.pathname)) return route.fulfill({ path: 'dist' + url.pathname });
-      if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'ADMIN', name: 'Example' } } });
-      if (url.pathname === '/api/workspace') return route.fulfill({ json: {
-        business: {}, owner: { name: 'Example' }, teams: [], hidden: [], permissions: [],
-      } });
-      if (url.pathname === '/api/workspace/notifications') return route.fulfill({ json: [] });
+    const page = await openUsers(t, (route, request, url) => {
       if (request.method() === 'PATCH' && url.pathname === '/api/admin/users/FREELANCER-2/status') {
         status = request.postDataJSON().status;
         return route.fulfill({ json: {} });
@@ -45,7 +54,6 @@ for (const outcome of ['success', 'failure']) {
       return route.fulfill({ json: users(role, url.searchParams.get('page'), status) });
     });
 
-    await page.goto(origin + '/admin/users');
     const role = page.getByLabel('Role', { exact: true });
     await page.getByText('ADMIN-1', { exact: true }).waitFor();
     await role.selectOption('CLIENT');
@@ -73,5 +81,35 @@ for (const outcome of ['success', 'failure']) {
     await page.getByRole('button', { name: 'Suspend' }).click();
     await page.getByRole('button', { name: 'Reactivate' }).waitFor();
     assert.equal(await page.getByText('Page 2 of 2').count(), 1);
+  });
+}
+
+for (const action of ['Next', 'Suspend', 'move away']) {
+  test(`keyboard focus during a Users refresh: ${action}`, { timeout: 20000 }, async t => {
+    const held = Promise.withResolvers();
+    const data = (number, status) => ({ ...users('FREELANCER', number, status), pages: 3, total: 45 });
+    let first = true;
+    const page = await openUsers(t, (route, request) => {
+      if (request.method() === 'PATCH') return route.fulfill({ json: {} });
+      if (!first) return held.resolve(route);
+      first = false;
+      return route.fulfill({ json: data(1, 'ACTIVE') });
+    });
+    const next = action === 'Next';
+    const button = page.getByRole('button', { name: next ? /Next/ : 'Suspend' });
+    await button.focus();
+    await page.keyboard.press('Enter');
+    const request = await held.promise;
+    await page.getByText('Loading users…').waitFor();
+    assert.equal(await page.locator('tbody tr').count(), 0);
+    assert.equal(await page.getByText('Page 1 of 3').count(), 0);
+    assert.equal(await page.getByRole('heading', { name: 'Users (45)' }).count(), 0);
+    const search = page.getByLabel('Search', { exact: true });
+    if (action === 'move away') await search.focus();
+    else assert.equal(await page.evaluate(() => document.activeElement === document.body), false);
+    await request.fulfill({ json: next ? data(2, 'ACTIVE') : data(1, 'SUSPENDED') });
+    await page.getByText(next ? 'Page 2 of 3' : 'Reactivate', { exact: true }).waitFor();
+    const target = action === 'move away' ? search : page.getByRole('button', { name: next ? /Next/ : 'Reactivate' });
+    assert.equal(await target.evaluate(el => document.activeElement === el), true);
   });
 }
