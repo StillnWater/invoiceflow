@@ -12,6 +12,7 @@ export function AdminUsersPage() {
   const [status, setStatus] = useState('');
   const [toast, setToast] = useState('');
   const results = useRef(null);
+  const pagination = useRef(null);
   const returnTo = useRef(null);
 
   const params = new URLSearchParams({ page, limit: 20 });
@@ -25,8 +26,10 @@ export function AdminUsersPage() {
 
   // Rows and pagination disappear while loading. Keep a keyboard stop at
   // the results until the same action is available again.
-  const holdFocus = button => {
-    if (document.activeElement !== button) return;
+  const holdFocus = () => {
+    // Focus may have moved to another control while the PATCH was pending.
+    const button = document.activeElement;
+    if (!button?.id || !(results.current?.contains(button) || pagination.current?.contains(button))) return;
     returnTo.current = button.id;
     results.current.focus({ preventScroll: true });
   };
@@ -55,11 +58,11 @@ export function AdminUsersPage() {
 
   const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
 
-  const toggleStatus = async (user, button) => {
+  const toggleStatus = async user => {
     const next = user.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
     try {
       await api.patch(`/admin/users/${user._id}/status`, { status: next });
-      holdFocus(button);
+      holdFocus();
       showToast(next === 'SUSPENDED' ? `${user.name} suspended` : `${user.name} reactivated`);
       setRefresh(value => value + 1);
     } catch (err) {
@@ -119,7 +122,7 @@ export function AdminUsersPage() {
                       id={`user-status-${u._id}`}
                       className={u.status === 'ACTIVE' ? 'danger' : 'secondary'}
                       style={{ padding: '0.2rem 0.6rem' }}
-                      onClick={e => toggleStatus(u, e.currentTarget)}>
+                      onClick={() => toggleStatus(u)}>
                       {u.status === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
                     </button>
                   )}
@@ -131,12 +134,12 @@ export function AdminUsersPage() {
       </div>
 
       {pages > 1 && (
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
+        <div ref={pagination} style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center' }}>
           <button id="users-prev" className="secondary" disabled={page <= 1}
-            onClick={e => { holdFocus(e.currentTarget); setPage(p => p - 1); }}>← Prev</button>
+            onClick={() => { holdFocus(); setPage(p => p - 1); }}>← Prev</button>
           <span className="muted">Page {page} of {pages}</span>
           <button id="users-next" className="secondary" disabled={page >= pages}
-            onClick={e => { holdFocus(e.currentTarget); setPage(p => p + 1); }}>Next →</button>
+            onClick={() => { holdFocus(); setPage(p => p + 1); }}>Next →</button>
         </div>
       )}
 

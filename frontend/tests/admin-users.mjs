@@ -84,6 +84,45 @@ for (const outcome of ['success', 'failure']) {
   });
 }
 
+for (const destination of ['second row', 'Next', 'Search']) {
+  test(`Users refresh respects focus moved to ${destination} before the status change finishes`, { timeout: 20000 }, async t => {
+    const patch = Promise.withResolvers();
+    const refresh = Promise.withResolvers();
+    const data = users('FREELANCER', 1);
+    data.users.push(users('FREELANCER', 2).users[0]);
+    let first = true;
+    const page = await openUsers(t, (route, request) => {
+      if (request.method() === 'PATCH') return patch.resolve(route);
+      if (!first) return refresh.resolve(route);
+      first = false;
+      return route.fulfill({ json: data });
+    });
+
+    await page.getByRole('button', { name: 'Suspend' }).first().focus();
+    await page.keyboard.press('Enter');
+    const pending = await patch.promise;
+    await page.keyboard.press('Tab');
+    if (destination === 'Next') await page.keyboard.press('Tab');
+    const search = page.getByLabel('Search', { exact: true });
+    if (destination === 'Search') await search.focus();
+    const target = destination === 'Search' ? search : destination === 'Next'
+      ? page.getByRole('button', { name: /Next/ })
+      : page.getByRole('row', { name: /FREELANCER-2/ }).getByRole('button', { name: 'Suspend' });
+    const focused = el => document.activeElement === el;
+    assert.equal(await target.evaluate(focused), true);
+    await pending.fulfill({ json: {} });
+    const request = await refresh.promise;
+    await page.getByText('Loading users…').waitFor();
+    assert.equal(await page.locator('tbody tr').count(), 0);
+    const during = destination === 'Search' ? search : page.getByRole('region', { name: 'User results' });
+    assert.equal(await during.evaluate(focused), true);
+    data.users[0].status = 'SUSPENDED';
+    await request.fulfill({ json: data });
+    await page.getByRole('button', { name: 'Reactivate' }).waitFor();
+    assert.equal(await target.evaluate(focused), true);
+  });
+}
+
 for (const action of ['Next', 'Suspend', 'move away']) {
   test(`keyboard focus during a Users refresh: ${action}`, { timeout: 20000 }, async t => {
     const held = Promise.withResolvers();
