@@ -7,7 +7,7 @@ import { registerClientFilterTests } from './client-filter-cases.mjs';
 const origin = 'https://invoiceflow.test';
 const path = '/freelancer/invoices';
 let browser;
-before(async () => { browser = await chromium.launch(process.env.CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.CHROMIUM_EXECUTABLE_PATH } : {}); });
+before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
 function response(status, page = 1, total = 1, pages = 1) {
@@ -119,6 +119,110 @@ test('only the current invoice filter and page control the list', async t => {
     releaseDraft.resolve();
     releaseVoid.resolve();
   }
+});
+
+const reportsPath = '/freelancer/reports';
+
+function reportResponse(period) {
+  const totals = { revenue: 0, tax: 0, collected: 0, expenses: 0, profit: 0 };
+  return {
+    period, currency: 'INR', totals, categories: [], asOf: '2026-01-01',
+    bands: [], ageing: [], forecast: [],
+    rows: [{ month: period.length === 4 ? `${period}-01` : period, ...totals }],
+  };
+}
+
+test('yearly selector recovers after clearing or directly switching from an out-of-range month', async t => {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  page.setDefaultTimeout(10000);
+  const periods = [];
+  await page.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
+    if (url.pathname === reportsPath) return route.fulfill({ path: 'dist/index.html' });
+    if (/^\/assets\/[\w.-]+\.(css|js)$/.test(url.pathname)) return route.fulfill({ path: 'dist' + url.pathname });
+    if (url.pathname === '/api/auth/me') return route.fulfill({ json: { user: { role: 'FREELANCER', name: 'Example' } } });
+    if (url.pathname === '/api/workspace') return route.fulfill({ json: {
+      business: {}, owner: { name: 'Example' }, teams: [], hidden: [], permissions: [],
+    } });
+    if (url.pathname === '/api/workspace/notifications') return route.fulfill({ json: [] });
+    if (url.pathname !== '/api/finance/reports') return route.abort();
+    const period = url.searchParams.get('period');
+    periods.push(period);
+    // Mirror the real reports API: only 19xx/20xx periods are accepted,
+    // so 2100-01 (and a bare 2100) fail with this 400 instead of data.
+    if (!/^(19|20)\d{2}(-(0[1-9]|1[012]))?$/.test(period ?? '')) {
+      return route.fulfill({ status: 400, json: { message: 'Choose a valid month or year' } });
+    }
+    return route.fulfill({ json: reportResponse(period) });
+  });
+
+  await page.goto(origin + reportsPath);
+  const year = page.getByLabel('Report year');
+  const exportButton = page.getByRole('button', { name: 'Export CSV' });
+  await page.getByRole('heading', { name: /Profit and loss/ }).waitFor();
+  const initialYear = await year.inputValue();
+  assert.equal(periods.at(-1), initialYear);
+  assert.equal(await exportButton.isEnabled(), true);
+
+  // Valid year selection still works, and becomes the last valid period.
+  await year.selectOption('2025');
+  await page.getByRole('heading', { name: /Profit and loss · 2025/ }).waitFor();
+  assert.equal(periods.at(-1), '2025');
+
+  // Regression: an out-of-range typed month must not replace the cached
+  // valid month. The API rejects 2100-01 with a 400; switching straight
+  // to Yearly without clearing it must restore 2025 in both the dropdown
+  // and the requested period, never show 2099 while requesting 2100.
+  await page.getByRole('button', { name: 'Monthly' }).click();
+  const monthInput = page.getByLabel('Report month');
+  assert.match(await monthInput.inputValue(), /^2025-\d{2}$/);
+  await monthInput.fill('2100-01');
+  await page.getByText('Choose a valid month or year', { exact: true }).waitFor();
+  assert.equal(periods.at(-1), '2100-01');
+  await page.getByRole('button', { name: 'Yearly' }).click();
+  await page.getByRole('heading', { name: /Profit and loss · 2025/ }).waitFor();
+  assert.equal(await year.inputValue(), '2025');
+  assert.equal(periods.at(-1), '2025');
+  assert.equal(periods.includes('2100'), false);
+  assert.equal(await page.getByText('Choose a valid month or year', { exact: true }).count(), 0);
+  assert.equal(await exportButton.isEnabled(), true);
+
+  // Same recovery via the clearing path: 2100-01, clear the month input,
+  // then return to Yearly and land back on visible/requested 2025.
+  await page.getByRole('button', { name: 'Monthly' }).click();
+  assert.match(await monthInput.inputValue(), /^2025-\d{2}$/);
+  await monthInput.fill('2100-01');
+  await page.getByText('Choose a valid month or year', { exact: true }).waitFor();
+  assert.equal(periods.at(-1), '2100-01');
+  await monthInput.fill('');
+  await page.getByText('Choose a reporting period.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Yearly' }).click();
+  await page.getByRole('heading', { name: /Profit and loss · 2025/ }).waitFor();
+  assert.equal(await year.inputValue(), '2025');
+  assert.equal(periods.at(-1), '2025');
+  assert.equal(periods.includes('2100'), false);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByRole('button', { name: 'Monthly' }).click();
+    const month = page.getByLabel('Report month');
+    assert.match(await month.inputValue(), /^2025-\d{2}$/);
+    await month.fill('');
+    await page.getByText('Choose a reporting period.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Yearly' }).click();
+    await page.getByRole('heading', { name: /Profit and loss · 2025/ }).waitFor();
+    assert.equal(await year.inputValue(), '2025');
+    assert.equal(periods.at(-1), '2025');
+    assert.equal(await exportButton.isEnabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Print / PDF' }).isEnabled(), true);
+  }
+
+  // Valid month selection still works after recovery.
+  await page.getByRole('button', { name: 'Monthly' }).click();
+  await page.getByLabel('Report month').fill('2025-06');
+  await page.getByRole('heading', { name: /Profit and loss · 2025-06/ }).waitFor();
+  assert.equal(periods.at(-1), '2025-06');
 });
 
 // The existing CI command runs both filter families with the same browser.
