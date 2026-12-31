@@ -174,3 +174,47 @@ test('narrow tour: no overflow, keyboard skip, sorting, archived clients and gui
   await page.getByRole('button', { name: 'Guide' }).click();
   await page.getByRole('heading', { name: 'Your freelance finances, in one place.' }).waitFor();
 });
+for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+  test(`keyboard navigation keeps focus and names each page at ${viewport.width}px`, async t => {
+    const page = await visit(t, viewport);
+    const focused = locator => locator.evaluate(e => e === document.activeElement);
+    const follow = async (link, title) => {
+      await link.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(expected => document.title === expected, title + ' | InvoiceFlow demo');
+      assert.equal(await focused(page.getByRole('main', { name: title, exact: true })), true);
+    };
+    assert.equal(await page.title(), 'Dashboard | InvoiceFlow demo');
+    assert.equal(await focused(page.locator('body')), true);
+
+    await follow(page.getByRole('link', { name: 'Explore outstanding invoices' }), 'Invoices');
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(page.getByRole('button', { name: 'Guide' })), true);
+
+    const search = page.getByRole('searchbox', { name: 'Search invoices' });
+    await search.focus();
+    await search.fill('Northstar');
+    await page.getByRole('heading', { name: 'Invoices (1)' }).waitFor();
+    assert.equal(await focused(search), true);
+    const show = page.getByRole('combobox', { name: 'Show' });
+    await show.focus();
+    await show.selectOption('');
+    await page.waitForFunction(() => !location.hash.includes('outstanding'));
+    assert.equal(await focused(show), true);
+    const theme = page.getByRole('button', { name: /Switch to (dark|light) mode/ });
+    await theme.focus();
+    await page.keyboard.press('Enter');
+    await page.locator('html[data-theme=dark]').waitFor();
+    assert.equal(await focused(theme), true);
+
+    await follow(page.getByRole('link', { name: 'DEMO-1013' }), 'Invoice details');
+    const nav = page.getByRole('navigation', { name: 'Demo navigation' });
+    await follow(nav.getByRole('link', { name: 'Clients' }), 'Clients');
+    await follow(page.getByRole('link', { name: 'Atlas Studio' }), 'Client payments');
+    await follow(page.getByRole('link', { name: 'View statement' }), 'Client statement');
+    await follow(nav.getByRole('link', { name: 'Payments' }), 'Payments');
+    await page.goBack();
+    await page.waitForFunction(() => document.title === 'Client statement | InvoiceFlow demo');
+    assert.equal(await focused(page.getByRole('main')), true);
+  });
+}
