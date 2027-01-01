@@ -10,17 +10,22 @@ export function DraftAssistant({ kind, value, apply }) {
   const [input, setInput] = useState('');
   const [tone, setTone] = useState('friendly');
   const [result, setResult] = useState(null);
+  const [selected, setSelected] = useState('');
   const [text, setText] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const title = kind === 'item' ? 'Suggest description' : 'Draft reminder';
+  function selectSuggestion(suggestion) {
+    setSelected(suggestion);
+    setText(suggestion);
+  }
   async function generate() {
     setBusy(true);
     setMessage('');
     try {
       const { data } = await api.post('/workspace/draft', { kind, input, tone });
       setResult(data);
-      setText(data.suggestions[0]);
+      selectSuggestion(data.suggestions[0]);
     } catch { setMessage('Could not draft text. Please retry.'); }
     finally { setBusy(false); }
   }
@@ -34,7 +39,7 @@ export function DraftAssistant({ kind, value, apply }) {
       <label>Tone<select value={tone} onChange={e => setTone(e.target.value)}><option value="friendly">Friendly</option><option value="firm">Firm</option></select></label>
       <div className="bulk"><button type="button" disabled={busy || !input.trim()} onClick={generate}>{busy ? 'Drafting…' : 'Generate draft'}</button></div>
       {result && <>
-        {result.suggestions.length > 1 && <select aria-label="Other suggestions" onChange={e => setText(e.target.value)}>
+        {result.suggestions.length > 1 && <select aria-label="Other suggestions" value={selected} onChange={e => selectSuggestion(e.target.value)}>
           {result.suggestions.map(s => <option key={s}>{s}</option>)}
         </select>}
         <label>{result.source}<textarea rows={6} value={text} onChange={e => setText(e.target.value)}/></label>

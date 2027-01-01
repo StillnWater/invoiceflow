@@ -200,6 +200,34 @@ test('mobile dashboard supports period comparisons, quick add and overdue drill-
   assert.ok(await page.locator('.card').evaluate(el => el.scrollWidth <= el.clientWidth));
 });
 
+test('regenerating descriptions resets the suggestion and editor together', async t => {
+  const page = await openPage(t, '/freelancer/invoices/new');
+  const suggestions = ['Consulting for design', 'Consulting for testing'];
+  await page.route('https://invoiceflow.test/api/workspace/draft', route =>
+    route.fulfill({ json: { source: 'Past descriptions', suggestions } }));
+  const description = page.getByLabel('Description', { exact: true });
+  await description.fill('Consulting');
+  await page.getByRole('button', { name: 'Suggest description' }).click();
+  const dialog = page.getByRole('dialog');
+  const generate = dialog.getByRole('button', { name: 'Generate draft' });
+  const selector = dialog.getByLabel('Other suggestions');
+  const editor = dialog.getByLabel('Past descriptions');
+  await generate.click();
+  await selector.selectOption(suggestions[1]);
+  assert.equal(await editor.inputValue(), suggestions[1]);
+
+  await generate.click();
+  await page.waitForFunction(([field, first]) => field.value === first, [await editor.elementHandle(), suggestions[0]]);
+  assert.equal(await selector.inputValue(), suggestions[0]);
+  await selector.selectOption(suggestions[1]);
+  assert.equal(await editor.inputValue(), suggestions[1]);
+  const edited = suggestions[1] + ' (two hours)';
+  await editor.fill(edited);
+  await dialog.getByRole('button', { name: 'Use description' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await description.inputValue(), edited);
+});
+
 test('editor recovers local work and reapplies a named template without changing the due date', async t => {
   const page = await openPage(t, '/freelancer/invoices/new');
   await page.getByLabel('Description').fill('Design');
