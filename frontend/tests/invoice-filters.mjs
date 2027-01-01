@@ -1,4 +1,5 @@
 // Run npm run test:invoice-filters after installing Playwright Chromium.
+import './admin-users.mjs';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
