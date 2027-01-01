@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { HashRouter, NavLink, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { HashRouter, NavLink, Navigate, Outlet, Route, Routes, matchPath, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, CircleHelp, FileText, LayoutDashboard, Moon, RotateCcw, ShieldCheck, Sun, Users, Wallet } from 'lucide-react';
 import Dashboard from '../src/pages/freelancer/Dashboard';
 import { InvoicesPage } from '../src/pages/freelancer/Invoices';
@@ -20,6 +20,13 @@ const links = [
   ['/freelancer/payments', 'Payments', Wallet],
 ];
 
+const pageTitles = [
+  ...links.map(([path, label]) => [path, label]),
+  ['/freelancer/invoices/:id', 'Invoice details'],
+  ['/freelancer/clients/:id', 'Client payments'],
+  ['/freelancer/clients/:id/statement', 'Client statement'],
+];
+
 function DemoLayout() {
   const [dark, setDark] = useState(false);
   const [showGuide, setShowGuide] = useState(true);
@@ -27,7 +34,17 @@ function DemoLayout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const dashboard = pathname === '/freelancer';
+  const pageTitle = pageTitles.find(([path]) => matchPath(path, pathname))?.[1];
+  const main = useRef(null);
+  const visitedPath = useRef(null);
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, [dark]);
+  useEffect(() => {
+    // Unknown paths redirect to the dashboard, so they are not a visited page.
+    if (!pageTitle) return;
+    document.title = pageTitle + ' | InvoiceFlow demo';
+    if (visitedPath.current && visitedPath.current !== pathname) main.current.focus();
+    visitedPath.current = pathname;
+  }, [pathname, pageTitle]);
   return <div className="layout demo-layout">
     <a className="skip" href="#demo-content" onClick={event => {
       event.preventDefault();
@@ -41,7 +58,7 @@ function DemoLayout() {
       )}</nav>
       <div className="demo-side-note"><ShieldCheck size={20}/><strong>Safe to explore</strong><p>All records are fictional. Your real workspace is not connected.</p></div>
     </aside>
-    <main id="demo-content" className="main" tabIndex={-1}>
+    <main id="demo-content" ref={main} className="main" tabIndex={-1} aria-label={pageTitle}>
       <header className="app-topbar demo-toolbar">
         <span className="demo-badge"><ShieldCheck size={15}/> READ-ONLY DEMO</span>
         <div className="demo-toolbar-actions">
