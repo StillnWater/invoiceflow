@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
+import { registerClientFilterTests } from './client-filter-cases.mjs';
 
 const origin = 'https://invoiceflow.test';
 const path = '/freelancer/invoices';
@@ -354,3 +355,6 @@ test('yearly selector recovers after clearing or directly switching from an out-
   await page.getByRole('heading', { name: /Profit and loss · 2025-06/ }).waitFor();
   assert.equal(periods.at(-1), '2025-06');
 });
+
+// The existing CI command runs both filter families with the same browser.
+registerClientFilterTests(() => browser);
