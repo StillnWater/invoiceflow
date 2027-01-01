@@ -17,6 +17,7 @@ const responses = {
     statusBreakdown: [{ status: 'SENT', count: 1, amount: 10000 }],
     recentInvoices: [], recentPayments: [], topClients: [], overdueInvoices: [], upcomingInvoices: [],
   },
+  '/api/finance/expenses': [],
   '/api/invoices': { invoices: [{ _id: 'sample', client, number: 'TEST', total: 10000, status: 'SENT' }], total: 1, pages: 1 },
   '/api/clients': { clients: [client] },
   '/api/invoices/sample': {
@@ -31,7 +32,7 @@ let browser;
 before(async () => { browser = await engine.launch(); });
 after(async () => { await browser?.close(); });
 
-async function openPage(t, path) {
+async function openPage(t, path, beforeGoto) {
   const page = await browser.newPage();
   t.after(() => page.close());
   page.setDefaultTimeout(15000);
@@ -48,6 +49,9 @@ async function openPage(t, path) {
     if (responses[pathname]) return route.fulfill({ json: responses[pathname] });
     return route.abort();
   });
+  // Later-registered routes take precedence, so a test can override a
+  // fixture (e.g. delay notifications) before the first request fires.
+  if (beforeGoto) await beforeGoto(page);
   await page.goto('https://invoiceflow.test' + path);
   return page;
 }
@@ -220,4 +224,159 @@ test('editor recovers local work and reapplies a named template without changing
   await page.getByRole('button', { name: 'Apply' }).click();
   assert.equal(await page.getByLabel('Due date').inputValue(), '2030-02-15');
   assert.match(await page.locator('.paper').innerText(), /265\.50/);
+});
+
+test('workspace search shows loading, empty and error states, separate from a delayed notifications failure', async t => {
+  const vendorRequested = Promise.withResolvers();
+  const releaseVendor = Promise.withResolvers();
+  const emptyRequested = Promise.withResolvers();
+  const releaseEmpty = Promise.withResolvers();
+  const failRequested = Promise.withResolvers();
+  const releaseFail = Promise.withResolvers();
+  const notificationsRequested = Promise.withResolvers();
+  const releaseNotifications = Promise.withResolvers();
+  const queries = [];
+
+  const page = await openPage(t, '/freelancer/expenses', async page => {
+    // Notifications stay pending from page load until released below, then
+    // fail with 503. Search results are likewise held per query.
+    await page.route('https://invoiceflow.test/api/workspace/notifications', async route => {
+      notificationsRequested.resolve();
+      await releaseNotifications.promise;
+      return route.fulfill({ status: 503, json: { message: 'Synthetic notifications failure' } });
+    });
+    await page.route('https://invoiceflow.test/api/workspace/search*', async route => {
+      const query = new URL(route.request().url()).searchParams.get('q');
+      queries.push(query);
+      if (query === 'Synthetic vendor') {
+        vendorRequested.resolve();
+        await releaseVendor.promise;
+        return route.fulfill({ json: [{ label: 'Synthetic vendor', detail: 'Expense', to: '/freelancer/expenses' }] });
+      }
+      if (query === 'Nothing here') {
+        emptyRequested.resolve();
+        await releaseEmpty.promise;
+        return route.fulfill({ json: [] });
+      }
+      if (query === 'Broken lookup') {
+        failRequested.resolve();
+        await releaseFail.promise;
+        return route.fulfill({ status: 503, json: { message: 'Synthetic search failure' } });
+      }
+      return route.fulfill({ json: [] });
+    });
+  });
+
+  try {
+    await page.getByRole('heading', { name: 'Expenses', exact: true }).waitFor();
+    await notificationsRequested.promise;
+    // Open Search before ever opening Notifications, while the initial
+    // notifications request is still delayed.
+    await page.getByRole('button', { name: 'Search workspace' }).click();
+    const search = page.getByRole('searchbox', { name: 'Search', exact: true });
+    await search.waitFor();
+    // Static navigation shortcuts are visible before typing.
+    assert.equal(await page.getByRole('link', { name: /Invoices/ }).count() >= 1, true);
+
+    // Fail the search first, then let the delayed notifications request
+    // fail too: its error must not replace "Search unavailable." here.
+    await search.fill('Broken lookup');
+    await page.getByText('Searching…', { exact: true }).waitFor();
+    await failRequested.promise;
+    releaseFail.resolve();
+    await page.getByText('Search unavailable.', { exact: true }).waitFor();
+    const notificationsFailed = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/workspace/notifications' && response.status() === 503);
+    releaseNotifications.resolve();
+    await notificationsFailed;
+    // Give the failure a chance to (incorrectly) render inside Search.
+    for (let i = 0; i < 20; i++) {
+      assert.equal(await page.getByText('Search unavailable.', { exact: true }).count(), 1);
+      assert.equal(await page.getByText('Could not load notifications.', { exact: true }).count(), 0);
+      await page.waitForTimeout(25);
+    }
+
+    // Delayed record lookup: loading, not "No matches", while pending.
+    await search.fill('Synthetic vendor');
+    await page.getByText('Searching…', { exact: true }).waitFor();
+    assert.equal(await page.getByText('No matches', { exact: true }).count(), 0);
+    await vendorRequested.promise;
+    assert.equal(await page.getByText('Searching…', { exact: true }).count(), 1);
+    assert.equal(await page.getByText('No matches', { exact: true }).count(), 0);
+    releaseVendor.resolve();
+    await page.getByText('Synthetic vendor', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Searching…', { exact: true }).count(), 0);
+
+    // Completed empty lookup: only now is "No matches" shown.
+    await search.fill('Nothing here');
+    await page.getByText('Searching…', { exact: true }).waitFor();
+    assert.equal(await page.getByText('No matches', { exact: true }).count(), 0);
+    await emptyRequested.promise;
+    releaseEmpty.resolve();
+    await page.getByText('No matches', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Searching…', { exact: true }).count(), 0);
+
+    // Failed lookup: error replaces loading, with no empty state.
+    await search.fill('Broken lookup');
+    await page.getByText('Searching…', { exact: true }).waitFor();
+    assert.equal(await page.getByText('No matches', { exact: true }).count(), 0);
+    await failRequested.promise;
+    releaseFail.resolve();
+    await page.getByText('Search unavailable.', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Searching…', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('No matches', { exact: true }).count(), 0);
+
+    // Clearing the field removes the obsolete error and restores shortcuts.
+    await search.fill('');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.getByText('Search unavailable.', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('No matches', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('link', { name: /Invoices/ }).count() >= 1, true);
+
+    // Changing the query also clears an old error immediately.
+    await search.fill('Broken lookup');
+    await page.getByText('Searching…', { exact: true }).waitFor();
+    await page.getByText('Search unavailable.', { exact: true }).waitFor();
+    await search.fill('Invoices');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.getByText('Search unavailable.', { exact: true }).count(), 0);
+    await search.fill('Broken lookup');
+    await page.getByText('Search unavailable.', { exact: true }).waitFor();
+    // Closing and reopening the dialog also resets the obsolete error.
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: 'Search workspace' }).click();
+    await search.waitFor();
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await page.getByText('Search unavailable.', { exact: true }).count(), 0);
+    await search.fill('Invoices');
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.getByText('Search unavailable.', { exact: true }).count(), 0);
+
+    // The notifications error belongs to Notifications: it shows there,
+    // without the search error, on a fresh (still failing) fetch.
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+    await page.getByRole('button', { name: /Notifications/ }).click();
+    await page.getByText('Could not load notifications.', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Search unavailable.', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Close dialog' }).click();
+
+    // The static Invoices shortcut stays usable and Enter navigates to it,
+    // whether or not the 220ms debounced lookup fires first.
+    await page.getByRole('button', { name: 'Search workspace' }).click();
+    await search.waitFor();
+    await search.fill('Invoices');
+    await search.press('Enter');
+    await page.waitForURL('https://invoiceflow.test/freelancer/invoices');
+
+    // 'Invoices' lookups are optional: the 220ms debounce may or may not
+    // fire before the query changes or Enter navigates, so filter those
+    // out and compare the remaining sequence exactly.
+    assert.deepEqual(queries.filter(query => query !== 'Invoices'),
+      ['Broken lookup', 'Synthetic vendor', 'Nothing here', 'Broken lookup', 'Broken lookup', 'Broken lookup']);
+  } finally {
+    releaseVendor.resolve();
+    releaseEmpty.resolve();
+    releaseFail.resolve();
+    releaseNotifications.resolve();
+  }
 });
